@@ -1,0 +1,36 @@
+.page { min-height: 100dvh; background: #fff; color: #253047; }
+.header { border-top: 1px solid #eceef1; border-bottom: 1px solid #eef0f2; }
+.headerInner { max-width: 1100px; height: 64px; margin: auto; padding: 0 30px; display: flex; align-items: center; justify-content: space-between; }
+.brand { display: inline-flex; align-items: center; gap: 8px; font-size: 19px; font-weight: 750; letter-spacing: -.8px; }
+.mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: #15afd6; color: white; }
+.back { display: inline-flex; align-items: center; gap: 7px; color: #697587; font-size: 12px; }
+.back:hover { color: #3563e9; }
+.main { max-width: 1100px; margin: auto; padding: 74px 30px 100px; }
+.heading > p { color: #3563e9; font-size: 10px; font-weight: 750; letter-spacing: .15em; }
+.heading h1 { margin: 14px 0 5px; font-size: clamp(38px, 5vw, 56px); letter-spacing: -.055em; }
+.heading > span { color: #667284; font-size: 15px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; margin-top: 42px; }
+.card { min-height: 320px; padding: 28px; border: 1px solid #dedede; border-radius: 27px; background: #fafafa; box-shadow: 0 1px 2px #0000000f; }
+.cardLabel { display: flex; align-items: center; gap: 9px; color: #555e6b; font-size: 13px; font-weight: 600; }
+.cardLabel svg { color: #3563e9; }
+.ticketNumber { margin-top: 33px; color: #292a2d; font-size: 75px; font-weight: 550; letter-spacing: -.07em; }
+.status { display: inline-block; margin-top: 8px; padding: 7px 11px; border-radius: 999px; background: #eef3ff; color: #3563e9; font-size: 12px; font-weight: 650; }
+.status[data-status="called"] { background: #e9f8ee; color: #25824d; }
+.status[data-status="completed"] { background: #eef0f2; color: #697587; }
+.empty { max-width: 290px; margin: 44px 0 22px; color: #697587; font-size: 14px; line-height: 1.6; }
+.menuLabel { display: block; margin-bottom: 6px; color: #596879; font-size: 12px; font-weight: 600; }
+.menuSelect { display: block; width: min(100%, 260px); min-height: 38px; margin-bottom: 14px; padding: 8px 11px; border: 1px solid #dfe4ed; border-radius: 8px; background: #fff; color: #536079; font-size: 12px; }
+.primaryButton, .secondaryButton { display: inline-flex; align-items: center; gap: 8px; min-height: 39px; padding: 8px 15px; border-radius: 10px; font-size: 13px; font-weight: 600; }
+.primaryButton { border: 1px solid #3563e9; background: #3563e9; color: white; }
+.primaryButton:disabled { opacity: .55; }
+.secondaryButton { margin-top: 25px; border: 1px solid #d6dfec; background: white; color: #3563e9; }
+.metric { margin-top: 37px; font-size: 72px; font-weight: 550; letter-spacing: -.07em; }
+.metric span { margin-left: 9px; color: #9aa3ad; font-size: 17px; letter-spacing: 0; }
+.detail { margin: 4px 0 0; color: #596879; font-size: 14px; }
+.polling { margin-top: 35px; color: #9aa3ad; font-size: 11px; }
+.message { margin-top: 22px; color: #5b6680; font-size: 13px; }
+@media (max-width: 700px) {
+  .headerInner, .main { padding-left: 20px; padding-right: 20px; }
+  .main { padding-top: 46px; }
+  .grid { grid-template-columns: 1fr; }
+}

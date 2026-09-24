@@ -10,6 +10,7 @@ import {
   ChevronsUpDown,
   Home,
   Radio,
+  Settings,
   SquarePen,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -19,8 +20,8 @@ type TrendPoint = { label: string; occupancy: number };
 type HeatCell = { day: string; hour: number; occupancy: number };
 type Prediction = {
   waitMinutes: number;
-  recommendedStaff: number;
-  validationMae: number;
+  recommendedStaff: number | null;
+  validationMae: number | null;
   trainingSamples: number;
   trainedAt: string;
 };
@@ -29,14 +30,29 @@ type Dashboard = {
   arrivals: number;
   departures: number;
   todayArrivals: number;
-  recordedAt: string;
+  recordedAt: string | null;
   dataSource: string;
+  hasData: boolean;
+  waitingTickets: number;
   prediction: Prediction | null;
   trend: TrendPoint[];
   heatmap: HeatCell[];
   notificationsEnabled: boolean;
 };
-type View = "dashboard" | "patterns" | "model";
+type PlanHour = {
+  hour: number;
+  arrivalRate: number;
+  recommendedStaff: number | null;
+  analyticalWaitMinutes: number | null;
+  simulatedWaitMinutes: number | null;
+};
+type Plan = {
+  status: string;
+  serviceSecondsMean: number | null;
+  hours: PlanHour[];
+  shifts: { startHour: number; endHour: number; staff: number }[];
+};
+type View = "dashboard" | "patterns" | "model" | "settings";
 type RangeDays = 7 | 30;
 
 const hours = Array.from({ length: 13 }, (_, index) => index + 8);
@@ -46,8 +62,44 @@ const periods = [
   { label: "Afternoon", start: 14, end: 17, color: "#a8b3ca" },
   { label: "Evening", start: 17, end: 21, color: "#9e86e8" },
 ] as const;
+const DEMO_PLAN: Plan = {
+  status: "ready",
+  serviceSecondsMean: 145,
+  shifts: [
+    { startHour: 8, endHour: 11, staff: 2 },
+    { startHour: 11, endHour: 14, staff: 4 },
+    { startHour: 14, endHour: 17, staff: 2 },
+    { startHour: 17, endHour: 20, staff: 3 },
+    { startHour: 20, endHour: 21, staff: 2 },
+  ],
+  hours: hours.map((hour) => {
+    const peak = hour >= 11 && hour <= 14;
+    return {
+      hour,
+      arrivalRate: peak ? 22 : hour >= 17 && hour <= 19 ? 13 : 7,
+      recommendedStaff: peak ? 4 : hour >= 17 && hour <= 19 ? 3 : 2,
+      analyticalWaitMinutes: peak ? 7.2 : 4.5,
+      simulatedWaitMinutes: peak ? 7.8 : 4.9,
+    };
+  }),
+};
 
-function previewData(): Dashboard {
+const EMPTY_DASHBOARD: Dashboard = {
+  occupancy: 0,
+  arrivals: 0,
+  departures: 0,
+  todayArrivals: 0,
+  recordedAt: null,
+  dataSource: "",
+  hasData: false,
+  waitingTickets: 0,
+  prediction: null,
+  trend: [],
+  heatmap: [],
+  notificationsEnabled: false,
+};
+
+function demoData(): Dashboard {
   const heatmap: HeatCell[] = [];
   for (let daysAgo = 29; daysAgo >= 0; daysAgo--) {
     const date = new Date();
@@ -69,6 +121,8 @@ function previewData(): Dashboard {
     todayArrivals: 118,
     recordedAt: new Date().toISOString(),
     dataSource: "demo",
+    hasData: true,
+    waitingTickets: 4,
     prediction: { waitMinutes: 23.5, recommendedStaff: 4, validationMae: 1.5, trainingSamples: 380, trainedAt: new Date().toISOString() },
     trend: hours.slice(0, 9).map((hour) => ({ label: `${String(hour).padStart(2, "0")}:00`, occupancy: heatmap.find((cell) => cell.day === heatmap.at(-1)?.day && cell.hour === hour)?.occupancy ?? 0 })),
     heatmap,
@@ -244,10 +298,32 @@ function Heatmap({ cells }: { cells: HeatCell[] }) {
 }
 
 export default function HomePage() {
-  const [data, setData] = useState<Dashboard>(previewData);
-  const [connection, setConnection] = useState<"loading" | "live" | "preview" | "offline">("loading");
+  const [liveData, setLiveData] = useState<Dashboard | null>(null);
+  const [livePlan, setLivePlan] = useState<Plan | null>(null);
+  const [demoEnabled, setDemoEnabled] = useState(false);
+  const demo = useMemo(demoData, []);
+  const data = demoEnabled ? demo : liveData ?? EMPTY_DASHBOARD;
+  const plan = demoEnabled ? DEMO_PLAN : livePlan;
+  const [connection, setConnection] = useState<"loading" | "live" | "offline">("loading");
   const [view, setView] = useState<View>("dashboard");
   const [days, setDays] = useState<RangeDays>(30);
+
+  useEffect(() => {
+    setDemoEnabled(window.localStorage.getItem("queuebrew-demo-mode") === "enabled");
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    async function refreshPlan() {
+      try {
+        const response = await fetch("/api/plan", { cache: "no-store" });
+        if (response.ok && active) setLivePlan(await response.json());
+      } catch { /* The plan panel keeps its last valid result. */ }
+    }
+    void refreshPlan();
+    const timer = window.setInterval(() => void refreshPlan(), 30000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -256,9 +332,9 @@ export default function HomePage() {
         const response = await fetch("/api/dashboard", { cache: "no-store" });
         if (!response.ok) throw new Error("API unavailable");
         const next = await response.json() as Dashboard;
-        if (active) { setData(next); setConnection("live"); }
+        if (active) { setLiveData(next); setConnection("live"); }
       } catch {
-        if (active) setConnection((current) => current === "live" ? "offline" : "preview");
+        if (active) setConnection("offline");
       }
     }
     void refresh();
@@ -267,12 +343,13 @@ export default function HomePage() {
   }, []);
 
   const prediction = data.prediction;
-  const title = view === "dashboard" ? "Dashboard" : view === "patterns" ? "Queue patterns" : "Model health";
+  const hasValidationError = prediction?.validationMae !== null && prediction?.validationMae !== undefined;
+  const title = view === "dashboard" ? "Dashboard" : view === "patterns" ? "Queue patterns" : view === "model" ? "Model health" : "Settings";
   const subtitle = view === "dashboard"
     ? "A little clarity on the queue and what needs your attention."
     : view === "patterns"
       ? "Find the service hours that need more capacity."
-      : "Track forecast quality and staff alerts.";
+      : view === "model" ? "Track forecast quality and staff alerts." : "Configure how QueueBrew displays data.";
 
   return (
     <div className={styles.page}>
@@ -288,29 +365,29 @@ export default function HomePage() {
             <strong className={styles.workspaceName}>Cafeteria</strong>
             <ChevronsUpDown size={17} className={styles.workspaceChevron} aria-hidden="true" />
           </div>
-          <div className={styles.profile} title={connection === "live" ? (data.dataSource === "demo" ? "Live demo data" : "Live sensor data") : "Preview data"}>
-            Q<span className={styles.connectionDot} data-state={connection} />
+          <div className={styles.profile} title={demoEnabled ? "Demo mode" : connection === "live" ? "Live system" : "Connection unavailable"}>
+            Q<span className={styles.connectionDot} data-state={demoEnabled ? "demo" : connection} />
           </div>
         </div>
       </header>
 
       <main className={styles.workspaceContent} id="dashboard">
         <div className={styles.pageHeading}>
-          <div><h1>{title}</h1><p>{subtitle}</p></div>
+          <div><h1>{title}</h1><p>{subtitle} {demoEnabled && <span className={styles.demoLabel}>Demo mode</span>}</p></div>
           {view === "dashboard" && <DateRangeMenu days={days} onChange={setDays} />}
         </div>
-        {(connection === "preview" || connection === "offline") && (
+        {connection === "offline" && !demoEnabled && (
           <div className={styles.previewNotice} role="status">
-            {connection === "offline" ? "Connection lost. Showing the last received data." : "Showing preview data while the API starts."}
+            API connection unavailable. Live data may be stale.
           </div>
         )}
 
         {view === "dashboard" && (
           <>
             <div className={styles.statsGrid}>
-              <StatCard label="Current queue" value={data.occupancy} note="People currently counted in the queue" />
+              <StatCard label="Current queue" value={data.hasData ? data.occupancy : "—"} note="People currently counted in the queue" />
               <StatCard label="Estimated wait" value={prediction ? Math.round(prediction.waitMinutes) : "—"} note="Predicted waiting time in minutes" />
-              <StatCard label="Arrivals today" value={data.todayArrivals} note="People counted entering today" />
+              <StatCard label="Arrivals today" value={data.hasData ? data.todayArrivals : "—"} note="People counted entering today" />
               <StatCard label="Staff needed" value={prediction?.recommendedStaff ?? "—"} note="Suggested staff for the next service hour" />
             </div>
             <div className={styles.dashboardGrid}>
@@ -321,6 +398,7 @@ export default function HomePage() {
               </section>
               <Breakdown data={data} days={days} />
             </div>
+            {!data.hasData && <p className={styles.emptyHint}>Waiting for live sensor readings. Use Settings to enable demo mode for a presentation.</p>}
           </>
         )}
 
@@ -339,15 +417,15 @@ export default function HomePage() {
             <div className={styles.statsGrid}>
               <StatCard label="Estimated wait" value={prediction ? Math.round(prediction.waitMinutes) : "—"} note="Minutes for the current queue" />
               <StatCard label="Staff needed" value={prediction?.recommendedStaff ?? "—"} note="Next service hour" />
-              <StatCard label="Validation error" value={prediction ? prediction.validationMae.toFixed(1) : "—"} note="Mean absolute error in minutes on held-out observations" />
+              <StatCard label="Validation error" value={hasValidationError ? prediction.validationMae!.toFixed(1) : "—"} note="Mean absolute error in minutes on held-out observations" />
               <StatCard label="Training readings" value={prediction?.trainingSamples ?? "—"} note="Historical waits used to train the model" />
             </div>
             <div className={styles.dashboardGrid}>
               <section className={styles.analyticsSurface}>
                 <div className={styles.surfaceHeading}><h2>Prediction quality</h2><span>Held-out data</span></div>
                 <div className={styles.analyticsInset + " " + styles.infoInset}>
-                  <strong>{prediction ? `${prediction.validationMae.toFixed(1)} minutes` : "Training"} mean absolute error</strong>
-                  <p>The service retrains every minute as measured waits arrive. This metric is based on historical validation data.</p>
+                  <strong>{hasValidationError ? `${prediction.validationMae!.toFixed(1)} minutes` : "Waiting for measured waits"} mean absolute error</strong>
+                  <p>FastAPI retrains on measured service waits every minute. Validation error appears after enough observations are available.</p>
                 </div>
               </section>
               <section className={styles.analyticsSurface}>
@@ -358,14 +436,74 @@ export default function HomePage() {
                 </div>
               </section>
             </div>
+            <section className={styles.analyticsSurface + " " + styles.planPanel}>
+              <div className={styles.surfaceHeading}>
+                <h2>Hourly staffing plan</h2>
+                <span>M/M/c queue model and discrete-event simulation</span>
+              </div>
+              <div className={styles.analyticsInset + " " + styles.planInset}>
+                {plan?.status === "ready" ? (
+                  <>
+                    <div className={styles.shiftSummary}>
+                      <strong>Suggested shift blocks</strong>
+                      {plan.shifts.map((shift) => (
+                        <span key={shift.startHour}>
+                          {String(shift.startHour).padStart(2, "0")}:00–{String(shift.endHour).padStart(2, "0")}:00 · {shift.staff} staff
+                        </span>
+                      ))}
+                    </div>
+                    <div className={styles.planScroll}>
+                      <table className={styles.planTable}>
+                        <thead><tr><th>Hour</th><th>Arrivals / hour</th><th>Suggested staff</th><th>M/M/c wait</th><th>Simulated wait</th></tr></thead>
+                        <tbody>{plan.hours.map((row) => (
+                          <tr key={row.hour}>
+                            <td>{String(row.hour).padStart(2, "0")}:00</td>
+                            <td>{row.arrivalRate.toFixed(1)}</td>
+                            <td>{row.recommendedStaff ?? "Needs more than 12"}</td>
+                            <td>{row.analyticalWaitMinutes?.toFixed(1) ?? "—"} min</td>
+                            <td>{row.simulatedWaitMinutes?.toFixed(1) ?? "—"} min</td>
+                          </tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                    {!demoEnabled && <a className={styles.arenaLink} href="/api/arena.csv">Download Arena input CSV</a>}
+                    <p className={styles.arenaNote}>Arena comparison requires the external Arena model and physical measurements.</p>
+                  </>
+                ) : (
+                  <p className={styles.planWaiting}>
+                    {plan?.status === "needs-service-data"
+                      ? "Service-time measurements are needed before staffing can be calculated."
+                      : "Arrival and service measurements are needed before staffing can be calculated."}
+                  </p>
+                )}
+              </div>
+            </section>
           </>
+        )}
+
+        {view === "settings" && (
+          <section className={styles.analyticsSurface + " " + styles.settingsPanel}>
+            <div className={styles.surfaceHeading}><h2>Data source</h2><span>Display preference</span></div>
+            <div className={styles.analyticsInset + " " + styles.settingRow}>
+              <div>
+                <strong>Enable demo mode</strong>
+                <p>Show sample queue activity for presentations. Live records remain separate and are shown when this is off.</p>
+              </div>
+              <button type="button" className={styles.toggle} role="switch" aria-checked={demoEnabled}
+                aria-label="Enable demo mode" onClick={() => {
+                  const next = !demoEnabled;
+                  setDemoEnabled(next);
+                  window.localStorage.setItem("queuebrew-demo-mode", next ? "enabled" : "disabled");
+                }}><span /></button>
+            </div>
+          </section>
         )}
       </main>
 
       <div className={styles.quickActions} aria-label="Quick navigation">
-        <button type="button" onClick={() => setView("patterns")} aria-label="View queue patterns"><SquarePen size={19} /></button>
+        <a href="/ticket" aria-label="Get a queue ticket"><SquarePen size={19} /></a>
         <span aria-hidden="true" />
-        <button type="button" onClick={() => setView("model")} aria-label="View model health"><Radio size={19} /></button>
+        <a href="/staff" aria-label="Open staff console"><Radio size={19} /></a>
         <span aria-hidden="true" />
         <button type="button" onClick={() => setView("model")} aria-label="View staff alerts"><Bell size={19} />{!data.notificationsEnabled && <i />}</button>
       </div>
@@ -374,6 +512,7 @@ export default function HomePage() {
           { id: "dashboard", label: "Dashboard", icon: Home },
           { id: "patterns", label: "Patterns", icon: CalendarDays },
           { id: "model", label: "Model", icon: Activity },
+          { id: "settings", label: "Settings", icon: Settings },
         ] as const).map((item) => {
           const Icon = item.icon;
           return (

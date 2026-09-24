@@ -1,13 +1,13 @@
 services:
   db:
     image: postgres:17-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_DB: queuebrew
       POSTGRES_USER: queuebrew
-      POSTGRES_PASSWORD: queuebrew_dev
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-queuebrew_dev}
     volumes:
       - queuebrew_db:/var/lib/postgresql/data
-      - ./db/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U queuebrew -d queuebrew"]
       interval: 3s
@@ -16,33 +16,66 @@ services:
     ports:
       - "127.0.0.1:5432:5432"
 
-  ai:
-    build: ./services/ai
+  migrate:
+    image: postgres:17-alpine
     environment:
-      DATABASE_URL: postgresql://queuebrew:queuebrew_dev@db:5432/queuebrew
+      PGPASSWORD: ${POSTGRES_PASSWORD:-queuebrew_dev}
+    volumes:
+      - ./db:/migrations:ro
+      - ./db/migrate.sh:/usr/local/bin/queuebrew-migrate:ro
     depends_on:
       db:
         condition: service_healthy
+    command: ["sh", "/usr/local/bin/queuebrew-migrate"]
+
+  ai:
+    build: ./services/ai
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://queuebrew:${POSTGRES_PASSWORD:-queuebrew_dev}@db:5432/queuebrew
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
     ports:
       - "127.0.0.1:8000:8000"
 
   api:
     build: ./services/api
+    restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://queuebrew:queuebrew_dev@db:5432/queuebrew
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: postgresql://queuebrew:${POSTGRES_PASSWORD:-queuebrew_dev}@db:5432/queuebrew
       AI_URL: http://ai:8000
       PUSHOVER_APP_TOKEN: ${PUSHOVER_APP_TOKEN:-}
       PUSHOVER_USER_KEY: ${PUSHOVER_USER_KEY:-}
+      SENSOR_API_KEY: ${SENSOR_API_KEY:-queuebrew-local-sensor}
+      STAFF_API_KEY: ${STAFF_API_KEY:-queuebrew-local-staff}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-admin@queuebrew.local}
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       ai:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
     ports:
       - "127.0.0.1:8080:8080"
 
   web:
-    build: ./apps/web
+    build:
+      context: ./apps/web
+      target: development
+    restart: unless-stopped
     environment:
       API_URL: http://api:8080
     depends_on:

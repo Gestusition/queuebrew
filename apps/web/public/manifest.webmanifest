@@ -1,0 +1,10 @@
+{
+  "name": "QueueBrew",
+  "short_name": "QueueBrew",
+  "description": "Live cafeteria queue and ticket status",
+  "start_url": "/ticket",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#3563e9",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

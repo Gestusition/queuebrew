@@ -8,7 +8,7 @@ import styles from "./ticket.module.css";
 type Ticket = {
   id: string;
   number: number;
-  status: "waiting" | "called" | "completed";
+  status: "waiting" | "called" | "completed" | "cancelled";
   waitingAhead: number;
 };
 type Queue = { hasData: boolean; occupancy: number; prediction: { waitMinutes: number } | null };
@@ -77,12 +77,28 @@ export default function TicketPage() {
     }
   }
 
-  function clearCompletedTicket() {
+  function clearCurrentTicket() {
     window.localStorage.removeItem("queuebrew-ticket-id");
     window.history.replaceState({}, "", "/ticket");
     setTicket(null);
     setTicketID(null);
     setMessage("");
+  }
+
+  async function cancelWaitingTicket() {
+    if (!ticket || ticket.status !== "waiting") return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await fetch(`/api/tickets/${ticket.id}/cancel`, { method: "POST" });
+      if (!response.ok) throw new Error("Could not cancel the ticket.");
+      clearCurrentTicket();
+      setMessage("Ticket cancelled. You can take another ticket.");
+    } catch {
+      setMessage("Could not cancel the ticket. Refresh its status and try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function enableNotifications() {
@@ -124,12 +140,17 @@ export default function TicketPage() {
             {ticket ? (
               <>
                 <div className={styles.ticketNumber}>#{ticket.number}</div>
-                <div className={styles.status} data-status={ticket.status}>{ticket.status === "waiting" ? `${ticket.waitingAhead} ahead of you` : ticket.status === "called" ? "It's your turn" : "Service complete"}</div>
+                <div className={styles.status} data-status={ticket.status}>{ticket.status === "waiting" ? `${ticket.waitingAhead} ahead of you` : ticket.status === "called" ? "It's your turn" : ticket.status === "completed" ? "Service complete" : "Ticket cancelled"}</div>
+                {ticket.status === "waiting" && <p className={styles.ticketRule}>This device shows one active ticket at a time. Cancel it if you leave the queue.</p>}
+                {ticket.status === "called" && <p className={styles.ticketRule}>Staff will complete this ticket after service. You can then take another.</p>}
                 {ticket.status === "waiting" && pushKey && (
                   <button className={styles.secondaryButton} type="button" onClick={enableNotifications}><Bell size={16} /> Notify me when called</button>
                 )}
-                {ticket.status === "completed" && (
-                  <button className={styles.primaryButton} type="button" onClick={clearCompletedTicket}>Take another ticket</button>
+                {ticket.status === "waiting" && (
+                  <button className={styles.cancelButton} type="button" disabled={busy} onClick={cancelWaitingTicket}>Cancel ticket</button>
+                )}
+                {(ticket.status === "completed" || ticket.status === "cancelled") && (
+                  <button className={styles.primaryButton} type="button" onClick={clearCurrentTicket}>Take another ticket</button>
                 )}
               </>
             ) : (
@@ -146,8 +167,8 @@ export default function TicketPage() {
           </section>
           <section className={styles.card}>
             <div className={styles.cardLabel}><Clock3 size={18} /> Current queue</div>
-            <div className={styles.metric}>{queue?.hasData ? queue.occupancy : "—"}<span>people</span></div>
-            <p className={styles.detail}>{queue?.prediction ? `Estimated wait: ${Math.round(queue.prediction.waitMinutes)} minutes` : "Waiting for measured queue and wait data."}</p>
+            <div className={styles.metric}>{queue?.hasData ? queue.occupancy : "—"}{queue?.hasData && <span>people</span>}</div>
+            <p className={styles.detail}>{!queue?.hasData ? "Sensor count unavailable. Your ticket position uses issued tickets." : queue.prediction ? `Estimated wait: ${Math.round(queue.prediction.waitMinutes)} minutes` : "Waiting for measured wait data."}</p>
             <p className={styles.polling}>Updates automatically every 5 seconds.</p>
           </section>
         </div>

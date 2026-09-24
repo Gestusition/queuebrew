@@ -33,6 +33,7 @@ func (s *server) registerTicketRoutes(router chi.Router) {
 	router.Get("/api/tickets/queue", s.listTickets)
 	router.Post("/api/tickets/next", s.callNextTicket)
 	router.Get("/api/tickets/{id}", s.getTicket)
+	router.Post("/api/tickets/{id}/cancel", s.cancelTicket)
 	router.Post("/api/tickets/{id}/complete", s.completeTicket)
 	s.registerPushRoutes(router)
 }
@@ -129,6 +130,44 @@ func (s *server) getTicket(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Queue unavailable", http.StatusInternalServerError)
 			return
 		}
+	}
+	writeJSON(w, http.StatusOK, ticket)
+}
+
+func (s *server) cancelTicket(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if !ticketIDPattern.MatchString(id) {
+		http.NotFound(w, r)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback(ctx)
+	var ticket ticketRecord
+	err = tx.QueryRow(ctx, `UPDATE tickets SET status = 'cancelled'
+  WHERE id::text = $1 AND status = 'waiting'
+  RETURNING id::text, number, status, created_at, called_at, completed_at`, id).Scan(
+		&ticket.ID, &ticket.Number, &ticket.Status, &ticket.CreatedAt, &ticket.CalledAt, &ticket.CompletedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "Only waiting tickets can be cancelled", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Could not cancel ticket", http.StatusInternalServerError)
+		return
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM push_subscriptions WHERE ticket_id::text = $1", id); err != nil {
+		http.Error(w, "Could not cancel ticket", http.StatusInternalServerError)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		http.Error(w, "Could not cancel ticket", http.StatusInternalServerError)
+		return
 	}
 	writeJSON(w, http.StatusOK, ticket)
 }

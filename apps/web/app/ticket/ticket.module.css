@@ -17,6 +17,8 @@
 .status { display: inline-block; margin-top: 8px; padding: 7px 11px; border-radius: 999px; background: #eef3ff; color: #3563e9; font-size: 12px; font-weight: 650; }
 .status[data-status="called"] { background: #e9f8ee; color: #25824d; }
 .status[data-status="completed"] { background: #eef0f2; color: #697587; }
+.status[data-status="cancelled"] { background: #eef0f2; color: #697587; }
+.ticketRule { max-width: 380px; margin: 18px 0 0; color: #788593; font-size: 12px; line-height: 1.5; }
 .empty { max-width: 290px; margin: 44px 0 22px; color: #697587; font-size: 14px; line-height: 1.6; }
 .menuLabel { display: block; margin-bottom: 6px; color: #596879; font-size: 12px; font-weight: 600; }
 .menuSelect { display: block; width: min(100%, 260px); min-height: 38px; margin-bottom: 14px; padding: 8px 11px; border: 1px solid #dfe4ed; border-radius: 8px; background: #fff; color: #536079; font-size: 12px; }
@@ -24,6 +26,9 @@
 .primaryButton { border: 1px solid #3563e9; background: #3563e9; color: white; }
 .primaryButton:disabled { opacity: .55; }
 .secondaryButton { margin-top: 25px; border: 1px solid #d6dfec; background: white; color: #3563e9; }
+.cancelButton { display: inline-flex; align-items: center; min-height: 39px; margin-top: 25px; padding: 8px 13px; border: 1px solid #e1e4e9; border-radius: 10px; background: #fff; color: #687586; font-size: 13px; font-weight: 600; }
+.secondaryButton + .cancelButton { margin-left: 8px; }
+.cancelButton:disabled { opacity: .5; }
 .metric { margin-top: 37px; font-size: 72px; font-weight: 550; letter-spacing: -.07em; }
 .metric span { margin-left: 9px; color: #9aa3ad; font-size: 17px; letter-spacing: 0; }
 .detail { margin: 4px 0 0; color: #596879; font-size: 14px; }

@@ -14,6 +14,10 @@ This builds and starts PostgreSQL, the Go API, the FastAPI model service, and th
 
 The student ticket app is at [http://localhost:3000/ticket](http://localhost:3000/ticket). The staff console is at [http://localhost:3000/staff](http://localhost:3000/staff). Local development keys are `queuebrew-local-sensor` and `queuebrew-local-staff`; production refuses those values.
 
+## Ticket behavior
+
+The browser displays one active ticket at a time. While a ticket is **waiting**, its holder can cancel it and take another. After it is **called**, staff complete the service in `/staff`; the **Take another ticket** button then appears. This is a per-browser display rule, not proof of a person's identity across devices. Ticket position comes from issued tickets. The separate **Current queue** sensor count shows `—` until the physical counter supplies readings.
+
 ## Production run
 
 Copy `.env.production.example` to `.env.production`. Set a URL-safe PostgreSQL password, separate random sensor and staff keys of at least 32 characters, Pushover credentials, and VAPID keys. Generate the VAPID pair with:
@@ -61,16 +65,20 @@ For a deployed API, also set `QUEUEBREW_API_URL` to its HTTPS address and use th
 
 ## Instructor coverage
 
-| Requirement | Implementation |
-| --- | --- |
-| Real arrival and service data | Arduino/HC-SR04 directional counter, authenticated serial bridge, service times from completed tickets |
-| Queue model and Arena simulation | M/M/c calculation and discrete-event simulation; `/api/arena.csv` exports measured hourly inputs and results |
-| Wait prediction and staff planning | Day, hour, queue size, and menu-category features; scheduled linear / gradient-boosted model; M/M/c fallback; grouped shift blocks |
-| Live ticketing app | Student tickets, staff call/complete actions, and five-second queue polling |
-| Error monitoring and notifications | Held-out MAE, Pushover occupancy alerts, Web Push turn alerts, installable PWA shell |
-| Historical visualization | Live-only occupancy heat map and service-period breakdown |
+| Requirement | Implementation | Verification status |
+| --- | --- | --- |
+| Real arrival and service data | Arduino/HC-SR04 directional counter, authenticated serial bridge, service times from completed tickets | API flow checked; physical sensor calibration pending |
+| Queue model and Arena simulation | M/M/c calculation and discrete-event simulation; `/api/arena.csv` exports measured hourly inputs and results | Python/CSV path checked; an actual Arena run is pending |
+| Wait prediction and staff planning | Day, hour, queue size, and menu-category features; scheduled linear / gradient-boosted model; M/M/c fallback; grouped shift blocks | Code and local flow checked; accuracy with real cafeteria data pending |
+| Live ticketing app | Student tickets, staff call/complete/cancel actions, and five-second queue polling | Local ticket flow checked |
+| Error monitoring and notifications | Held-out MAE, Pushover occupancy alerts, Web Push turn alerts, installable PWA shell | MAE flow checked; real notification delivery pending |
+| Historical visualization | Live-only occupancy heat map and service-period breakdown | Interface checked; real sensor history pending |
 
-The instructor's table names **SQLite**. This repository keeps **PostgreSQL 17**, as selected for QueueBrew; that is a database-choice difference if the course requires SQLite exactly. The physical sensors and Arena license/project are not available yet, so hardware calibration and an actual Arena comparison remain to be performed. The CSV export and simulation inputs are prepared for that comparison.
+The instructor's table names **SQLite**. This repository keeps **PostgreSQL 17**, as selected for QueueBrew; that is a database-choice difference if the course requires SQLite exactly.
+
+## Validation still required
+
+Physical sensor calibration, actual Pushover/Web Push delivery, and the Arena comparison must be verified when the hardware, credentials, and Arena are available. Production Web Push requires HTTPS. The CSV export and simulation inputs are prepared for the Arena comparison.
 
 Arena's comparison procedure and CSV field mapping are in [docs/arena-validation.md](docs/arena-validation.md).
 

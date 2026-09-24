@@ -42,6 +42,7 @@ type dashboard struct {
  Occupancy int `json:"occupancy"`
  Arrivals int `json:"arrivals"`
  Departures int `json:"departures"`
+ TodayArrivals int `json:"todayArrivals"`
  RecordedAt time.Time `json:"recordedAt"`
  DataSource string `json:"dataSource"`
  Prediction *prediction `json:"prediction"`
@@ -87,6 +88,13 @@ func (s *server) getDashboard(w http.ResponseWriter, r *http.Request) {
   &data.Occupancy, &data.Arrivals, &data.Departures, &data.RecordedAt, &data.DataSource)
  if err != nil { log.Printf("latest observation: %v", err); http.Error(w, "Dashboard data unavailable", http.StatusServiceUnavailable); return }
 
+ if err := s.db.QueryRow(ctx, `SELECT COALESCE(SUM(arrivals), 0)::int
+  FROM observations
+  WHERE (recorded_at AT TIME ZONE 'Europe/Istanbul')::date =
+    (NOW() AT TIME ZONE 'Europe/Istanbul')::date`).Scan(&data.TodayArrivals); err != nil {
+  http.Error(w, "Dashboard totals unavailable", http.StatusInternalServerError); return
+ }
+
  trendRows, err := s.db.Query(ctx, `SELECT to_char(recorded_at AT TIME ZONE 'Europe/Istanbul', 'HH24:MI'), occupancy
   FROM (SELECT recorded_at, occupancy FROM observations
     WHERE (recorded_at AT TIME ZONE 'Europe/Istanbul')::date = (NOW() AT TIME ZONE 'Europe/Istanbul')::date
@@ -105,7 +113,7 @@ func (s *server) getDashboard(w http.ResponseWriter, r *http.Request) {
 
  heatRows, err := s.db.Query(ctx, `SELECT (recorded_at AT TIME ZONE 'Europe/Istanbul')::date::text,
   EXTRACT(HOUR FROM recorded_at AT TIME ZONE 'Europe/Istanbul')::int, ROUND(AVG(occupancy))::int
-  FROM observations WHERE recorded_at >= NOW() - INTERVAL '8 days'
+  FROM observations WHERE recorded_at >= NOW() - INTERVAL '31 days'
   GROUP BY 1, 2 ORDER BY 1, 2`)
  if err != nil { http.Error(w, "Heat map unavailable", http.StatusInternalServerError); return }
  for heatRows.Next() {

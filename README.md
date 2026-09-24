@@ -27,14 +27,14 @@ The database starts with demonstration observations so the dashboard is useful b
 
 The Go API owns observation writes and uses pgx for database queries. Plain SQL migrations replace Drizzle so the schema has one owner. FastAPI reads observations to train and serve the prediction model; it is not a conversational assistant. The web app consumes the Go API and does not connect to PostgreSQL directly. The frontend refreshes the dashboard every five seconds.
 
-The desktop interface follows Filika's restrained spacing, typography, white surfaces, and blue accent, adapted to QueueBrew's own brand and cafeteria data.
+The desktop dashboard uses four metric cards, a 30-day queue chart, and a service-period breakdown. The bottom navigation opens a seven-day occupancy heat map and a model-health view with validation error and Pushover status.
 
 ## Data flow
 
 1. Entry and exit sensors send counts to `POST /api/observations` on the Go API. A manual counter can use the same endpoint.
 2. Go saves observations in PostgreSQL and computes current occupancy.
 3. FastAPI retrains periodically on measured waits and returns a wait estimate, staffing suggestion, and held-out validation mean absolute error.
-4. The dashboard shows queue status, a seven-day occupancy heat map, model error, and recommendations.
+4. The dashboard shows a 30-day queue chart and service-period summary; the Patterns and Model views show the seven-day heat map, model error, and recommendations.
 5. When Pushover keys are configured, the API sends a rate-limited high-demand notification.
 
 Example manual observation:

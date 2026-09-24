@@ -17,7 +17,7 @@ WITH samples AS (
         + 9 * EXP(-POWER((h - 18.0) / 2.4, 2))
         + 3 * COS(d * 0.9)
     ))::INTEGER AS occupancy
-  FROM generate_series(0, 6) AS d
+  FROM generate_series(0, 29) AS d
   CROSS JOIN generate_series(8, 20) AS h
   WHERE d > 0 OR h < EXTRACT(HOUR FROM NOW() AT TIME ZONE 'Europe/Istanbul')
 )

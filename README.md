@@ -2,6 +2,15 @@
 
 QueueBrew collects cafeteria arrivals and service measurements, displays the live queue, issues student tickets, predicts waiting time, and recommends staffing for busy hours.
 
+## Tech stack
+
+- **Web app:** Next.js 16, React 19, TypeScript, and Tailwind CSS 4
+- **API:** Python, FastAPI, and Uvicorn
+- **Data and prediction:** SQLite, scikit-learn, and M/M/c queue modeling
+- **Sensor hardware:** Arduino Nano firmware with HC-SR04 sensors; Python serial bridge using pySerial
+- **Notifications:** Web Push (`pywebpush`) and Pushover
+- **Development and deployment:** Bun 1.4.2 and Docker Compose
+
 ## Run locally
 
 Install Bun 1.4.2 and Docker Desktop. Start Docker Desktop, then run from the repository root:

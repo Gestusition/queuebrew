@@ -3,6 +3,7 @@
 import { Coffee } from "@phosphor-icons/react";
 import { ArrowLeft, Bell, Clock3, Ticket as TicketIcon } from "lucide-react";
 import { useEffect, useState } from "react";
+import { apiUrl } from "../../lib/api";
 import styles from "./ticket.module.css";
 
 type Ticket = {
@@ -31,7 +32,7 @@ export default function TicketPage() {
   useEffect(() => {
     const saved = new URLSearchParams(window.location.search).get("id") ?? window.localStorage.getItem("queuebrew-ticket-id");
     if (saved && /^[0-9a-fA-F-]{36}$/.test(saved)) setTicketID(saved);
-    void fetch("/api/push/config").then((response) => response.json()).then((data) => {
+    void fetch(apiUrl("/api/push/config")).then((response) => response.json()).then((data) => {
       if (data.enabled) setPushKey(data.publicKey);
     }).catch(() => {});
   }, []);
@@ -40,10 +41,10 @@ export default function TicketPage() {
     let active = true;
     async function refresh() {
       try {
-        const response = await fetch("/api/dashboard", { cache: "no-store" });
+        const response = await fetch(apiUrl("/api/dashboard"), { cache: "no-store" });
         if (response.ok && active) setQueue(await response.json());
         if (ticketID) {
-          const ticketResponse = await fetch(`/api/tickets/${ticketID}`, { cache: "no-store" });
+          const ticketResponse = await fetch(apiUrl(`/api/tickets/${ticketID}`), { cache: "no-store" });
           if (ticketResponse.ok && active) setTicket(await ticketResponse.json());
         }
       } catch {
@@ -59,7 +60,7 @@ export default function TicketPage() {
     setBusy(true);
     setMessage("");
     try {
-      const response = await fetch("/api/tickets", {
+      const response = await fetch(apiUrl("/api/tickets"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ menuCategory }),
@@ -90,7 +91,7 @@ export default function TicketPage() {
     setBusy(true);
     setMessage("");
     try {
-      const response = await fetch(`/api/tickets/${ticket.id}/cancel`, { method: "POST" });
+      const response = await fetch(apiUrl(`/api/tickets/${ticket.id}/cancel`), { method: "POST" });
       if (!response.ok) throw new Error("Could not cancel the ticket.");
       clearCurrentTicket();
       setMessage("Ticket cancelled. You can take another ticket.");
@@ -112,7 +113,7 @@ export default function TicketPage() {
         userVisibleOnly: true,
         applicationServerKey: vapidKeyBytes(pushKey),
       });
-      const response = await fetch(`/api/tickets/${ticket.id}/subscription`, {
+      const response = await fetch(apiUrl(`/api/tickets/${ticket.id}/subscription`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(subscription),

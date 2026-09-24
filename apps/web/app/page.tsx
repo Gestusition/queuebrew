@@ -14,6 +14,7 @@ import {
   SquarePen,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { apiUrl } from "../lib/api";
 import styles from "./page.module.css";
 
 type TrendPoint = { label: string; occupancy: number };
@@ -316,7 +317,7 @@ export default function HomePage() {
     let active = true;
     async function refreshPlan() {
       try {
-        const response = await fetch("/api/plan", { cache: "no-store" });
+        const response = await fetch(apiUrl("/api/plan"), { cache: "no-store" });
         if (response.ok && active) setLivePlan(await response.json());
       } catch { /* The plan panel keeps its last valid result. */ }
     }
@@ -329,7 +330,7 @@ export default function HomePage() {
     let active = true;
     async function refresh() {
       try {
-        const response = await fetch("/api/dashboard", { cache: "no-store" });
+        const response = await fetch(apiUrl("/api/dashboard"), { cache: "no-store" });
         if (!response.ok) throw new Error("API unavailable");
         const next = await response.json() as Dashboard;
         if (active) { setLiveData(next); setConnection("live"); }
@@ -466,7 +467,7 @@ export default function HomePage() {
                         ))}</tbody>
                       </table>
                     </div>
-                    {!demoEnabled && <a className={styles.arenaLink} href="/api/arena.csv">Download Arena input CSV</a>}
+                    {!demoEnabled && <a className={styles.arenaLink} href={apiUrl("/api/arena.csv")}>Download Arena input CSV</a>}
                     <p className={styles.arenaNote}>Arena comparison requires the external Arena model and physical measurements.</p>
                   </>
                 ) : (

@@ -3,6 +3,7 @@
 import { Coffee } from "@phosphor-icons/react";
 import { ArrowLeft, Check, SkipForward } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { apiUrl } from "../../lib/api";
 import styles from "./staff.module.css";
 
 type Ticket = { id: string; number: number; status: "waiting" | "called" };
@@ -17,7 +18,7 @@ export default function StaffPage() {
   const loadQueue = useCallback(async () => {
     if (!key) return;
     try {
-      const response = await fetch("/api/staff/queue", {
+      const response = await fetch(apiUrl("/api/tickets/queue"), {
         headers: { Authorization: `Bearer ${key}` },
         cache: "no-store",
       });
@@ -42,7 +43,7 @@ export default function StaffPage() {
     setBusy(true);
     setMessage("");
     try {
-      const response = await fetch(path, {
+      const response = await fetch(apiUrl(path), {
         method: "POST",
         headers: { Authorization: `Bearer ${key}` },
       });
@@ -75,13 +76,13 @@ export default function StaffPage() {
         {message && <p className={styles.message} role="status">{message}</p>}
         {connected && (
           <section className={styles.panel}>
-            <div className={styles.panelHeading}><h2>Active tickets</h2><button type="button" disabled={busy} onClick={() => void act("/api/staff/next")}><SkipForward size={17} /> Call next</button></div>
+            <div className={styles.panelHeading}><h2>Active tickets</h2><button type="button" disabled={busy} onClick={() => void act("/api/tickets/next")}><SkipForward size={17} /> Call next</button></div>
             <div className={styles.list}>
               {tickets.length === 0 && <p className={styles.empty}>No active tickets.</p>}
               {tickets.map((ticket) => (
                 <div className={styles.row} key={ticket.id}>
                   <strong>#{ticket.number}</strong><span>{ticket.status}</span>
-                  {ticket.status === "called" && <button type="button" disabled={busy} onClick={() => void act(`/api/staff/complete/${ticket.id}`)}><Check size={16} /> Complete</button>}
+                  {ticket.status === "called" && <button type="button" disabled={busy} onClick={() => void act(`/api/tickets/${ticket.id}/complete`)}><Check size={16} /> Complete</button>}
                 </div>
               ))}
             </div>

@@ -10,7 +10,7 @@ Install Bun 1.4.2 and Docker Desktop. Start Docker Desktop, then run from the re
 bun run dev
 ```
 
-This builds and starts PostgreSQL, the Go API, the FastAPI model service, and the Next.js app. Open [http://localhost:3000](http://localhost:3000). A new live database starts empty. Migration `003` removes sample rows created by earlier versions. To present sample data, open **Settings → Enable demo mode**. Sample data is generated in the browser and never written to PostgreSQL or sent to the model.
+This starts the Next.js app and one FastAPI backend on port 8080. FastAPI creates and migrates the single SQLite file at `data/queuebrew.sqlite3`. Open [http://localhost:3000](http://localhost:3000). A new database starts empty; existing data stays in the SQLite file between restarts. To present sample data, open **Settings → Enable demo mode**. Sample data is generated in the browser and never written to SQLite or sent to the model.
 
 The student ticket app is at [http://localhost:3000/ticket](http://localhost:3000/ticket). The staff console is at [http://localhost:3000/staff](http://localhost:3000/staff). Local development keys are `queuebrew-local-sensor` and `queuebrew-local-staff`; production refuses those values.
 
@@ -20,7 +20,7 @@ The browser displays one active ticket at a time. While a ticket is **waiting**,
 
 ## Production run
 
-Copy `.env.production.example` to `.env.production`. Set a URL-safe PostgreSQL password, separate random sensor and staff keys of at least 32 characters, Pushover credentials, and VAPID keys. Generate the VAPID pair with:
+Copy `.env.production.example` to `.env.production`. Set separate random sensor and staff keys of at least 32 characters, Pushover credentials, and VAPID keys. Set `NEXT_PUBLIC_API_URL` to the public HTTPS origin of the FastAPI service and `FRONTEND_ORIGIN` to the public HTTPS origin of the web app. Generate the VAPID pair with:
 
 ```bash
 bun run vapid:generate
@@ -32,12 +32,12 @@ Save the printed private key only in the ignored `.env.production` file, and rep
 bun run start:prod
 ```
 
-The production Compose project uses its own `queuebrew-prod` database volume and serves the built Next.js app. Put an HTTPS reverse proxy in front of it for browser push notifications and PWA installation. PostgreSQL, the API, and the model service stay on the Compose network.
+The production Compose project uses a separate SQLite file in `data-production/queuebrew.sqlite3` and serves the built Next.js app. Publish both the web and API origins over HTTPS for browser push notifications and PWA installation. Back up the SQLite file with SQLite's backup API or `VACUUM INTO` while the service is running; copying only the main file during WAL activity can miss recent writes.
 
 ## Live data flow
 
 1. Two HC-SR04 sensors detect order through a doorway. The Arduino Nano sketch sends debounced directional events over USB serial.
-2. The Python bridge adds an event id and posts each event to `POST /api/observations`. The Go API requires a sensor key and deduplicates retries.
+2. The Python bridge adds an event id and posts each event directly to FastAPI's `POST /api/observations`. FastAPI requires a sensor key and deduplicates retries.
 3. Students take a ticket, choose a menu category, view their place in line, and can opt in to a turn notification. Staff call and complete tickets in the staff console.
 4. Ticket timestamps provide actual waiting and service durations. The serial sensor stream supplies measured arrival and departure rates.
 5. FastAPI retrains every minute on non-demo measurements. It reports held-out MAE after enough measured waits arrive; M/M/c can provide a wait estimate once arrival and service rates exist.
@@ -74,7 +74,7 @@ For a deployed API, also set `QUEUEBREW_API_URL` to its HTTPS address and use th
 | Error monitoring and notifications | Held-out MAE, Pushover occupancy alerts, Web Push turn alerts, installable PWA shell | MAE flow checked; real notification delivery pending |
 | Historical visualization | Live-only occupancy heat map and service-period breakdown | Interface checked; real sensor history pending |
 
-The instructor's table names **SQLite**. This repository keeps **PostgreSQL 17**, as selected for QueueBrew; that is a database-choice difference if the course requires SQLite exactly.
+The application uses **SQLite**, matching the instructor's table. The browser and serial bridge both call the same FastAPI service; there is no second backend or application API proxy.
 
 ## Validation still required
 
@@ -85,11 +85,9 @@ Arena's comparison procedure and CSV field mapping are in [docs/arena-validation
 ## Layout
 
 ```text
-apps/web/       Dashboard, ticket PWA, staff console, and API proxy
-services/api/   Go REST API, data ingestion, tickets, and notifications
-services/ai/    FastAPI wait model, M/M/c, and discrete-event simulation
+apps/web/       Dashboard, ticket PWA, and staff console
+services/backend/  FastAPI REST API, SQLite schema, ticketing, notifications, and wait model
 hardware/       Arduino firmware and serial bridge
-db/             PostgreSQL schema and versioned SQL migrations
 docs/           Arena validation procedure
 compose.yaml    Local development
 compose.production.yaml  Production image and secret requirements

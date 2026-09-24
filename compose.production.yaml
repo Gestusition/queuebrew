@@ -1,24 +1,9 @@
 name: queuebrew-prod
 
 services:
-  db:
-    environment:
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}
-    ports: !reset []
-
-  migrate:
-    environment:
-      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}
-
-  ai:
-    environment:
-      DATABASE_URL: postgresql://queuebrew:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}@db:5432/queuebrew
-    ports: !reset []
-
   api:
     environment:
       APP_ENV: production
-      DATABASE_URL: postgresql://queuebrew:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}@db:5432/queuebrew
       SENSOR_API_KEY: ${SENSOR_API_KEY:?Set SENSOR_API_KEY in .env.production}
       STAFF_API_KEY: ${STAFF_API_KEY:?Set STAFF_API_KEY in .env.production}
       PUSHOVER_APP_TOKEN: ${PUSHOVER_APP_TOKEN:?Set PUSHOVER_APP_TOKEN in .env.production}
@@ -26,11 +11,14 @@ services:
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:?Set VAPID_PUBLIC_KEY in .env.production}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:?Set VAPID_PRIVATE_KEY in .env.production}
       VAPID_SUBJECT: ${VAPID_SUBJECT:?Set VAPID_SUBJECT in .env.production}
-    ports: !reset []
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:?Set FRONTEND_ORIGIN in .env.production}
 
   web:
     build:
       context: ./apps/web
       target: production
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set NEXT_PUBLIC_API_URL in .env.production}
     environment:
       NODE_ENV: production
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set NEXT_PUBLIC_API_URL in .env.production}

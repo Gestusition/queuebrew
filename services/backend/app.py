@@ -1,0 +1,114 @@
+import asyncio
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
+
+import model
+from config import FRONTEND_ORIGIN, validate_runtime_config
+from database import initialize_database
+from notifications import router as push_router
+from observations import router as observations_router
+from tickets import router as tickets_router
+
+
+async def periodic_retraining() -> None:
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await asyncio.to_thread(model.retrain)
+            await asyncio.to_thread(model.refresh_plan_cache)
+        except Exception as error:
+            print(f"Model retraining failed: {error}", flush=True)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    validate_runtime_config()
+    initialize_database()
+    await asyncio.to_thread(model.retrain)
+    await asyncio.to_thread(model.refresh_plan_cache)
+    task = asyncio.create_task(periodic_retraining())
+    try:
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+app = FastAPI(title="QueueBrew API", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[FRONTEND_ORIGIN] + (["http://127.0.0.1:3000"] if FRONTEND_ORIGIN == "http://localhost:3000" else []),
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+app.include_router(observations_router)
+app.include_router(tickets_router)
+app.include_router(push_router)
+
+
+@app.exception_handler(HTTPException)
+async def http_error(request: Request, error: HTTPException):
+    if request.url.path.startswith("/api/"):
+        return PlainTextResponse(f"{error.detail}\n", status_code=error.status_code)
+    return JSONResponse({"detail": error.detail}, status_code=error.status_code)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, error: RequestValidationError):
+    if request.url.path.startswith("/api/"):
+        path = request.url.path
+        detail = (
+            "Invalid observation" if path == "/api/observations"
+            else "Invalid push subscription" if path.endswith("/subscription")
+            else "Invalid ticket"
+        )
+        return PlainTextResponse(f"{detail}\n", status_code=400)
+    return JSONResponse({"detail": error.errors()}, status_code=422)
+
+
+@app.get("/api/health")
+def api_health():
+    return {"status": "ok"}
+
+
+@app.get("/health")
+def model_health():
+    return model.model_health()
+
+
+@app.get("/api/predict")
+@app.get("/predict")
+def predict(
+    occupancy: int = Query(ge=0, le=1000),
+    hour: int = Query(ge=0, le=23),
+    dayOfWeek: int | None = Query(default=None, ge=0, le=6),
+    menuCategory: str = Query(default="", max_length=80),
+):
+    result = model.prediction(occupancy, hour, dayOfWeek, menuCategory)
+    if result is None:
+        raise HTTPException(status_code=503, detail="Arrival and service readings are required")
+    return result
+
+
+@app.get("/api/plan")
+@app.get("/plan")
+def plan():
+    return model.refresh_plan_cache()
+
+
+@app.get("/api/arena.csv")
+@app.get("/arena.csv")
+def arena_export():
+    return Response(
+        content=model.arena_csv(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=queuebrew-arena-input.csv"},
+    )

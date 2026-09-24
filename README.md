@@ -1,37 +1,58 @@
 # QueueBrew
 
-QueueBrew is a cafeteria queue monitoring and AI-assisted capacity planning system. It uses real arrival and departure counts to show the current queue, estimate waiting times, and recommend staffing levels for upcoming hours.
+QueueBrew monitors a cafeteria queue from entry and exit counts, estimates waiting time, and recommends staffing for the next hour. The dashboard includes a historical occupancy heat map and a prediction-error indicator for presenting model quality.
 
-## Technology Stack
+## Run locally
 
-| Layer | Technology | Purpose |
-|---|---|---|
-| Runtime | [Bun](https://bun.sh/) 1.4.2 | JavaScript and TypeScript runtime and package manager |
-| Monorepo | Bun workspaces + [Turborepo](https://turbo.build/) 2.10 | Manages the web app and shared TypeScript packages |
-| Frontend | [Next.js](https://nextjs.org/) 16 (App Router), React 19, TypeScript 5.9 | Web dashboard for students and cafeteria staff |
-| Styling and UI | [Tailwind CSS](https://tailwindcss.com/) v4, [shadcn/ui](https://ui.shadcn.com/) | Responsive interface and reusable components |
-| Icons | [Lucide](https://lucide.dev/) + [Phosphor](https://phosphoricons.com/) | Interface icons |
-| Primary backend | Go + [Chi](https://github.com/go-chi/chi) | REST API and WebSocket connection for live queue updates |
-| Database | PostgreSQL 17 + [Drizzle ORM](https://orm.drizzle.team/) 0.45 | Persistent storage; Drizzle manages the TypeScript-side schema and migrations, while the Go API accesses PostgreSQL through [pgx](https://github.com/jackc/pgx) |
-| Validation | [Zod](https://zod.dev/) v4 | Runtime validation for TypeScript inputs and shared schemas |
-| AI prediction service | Python + [FastAPI](https://fastapi.tiangolo.com/) | Serves waiting-time predictions and staffing recommendations; supports scheduled model retraining |
-| Modeling and simulation | Python, pandas, scikit-learn | Queue simulation and regression-based wait-time prediction |
-| Data collection | Arduino Nano with HC-SR04 sensors or an entry/exit counter | Counts people entering and leaving the cafeteria |
-| Device connectivity | Wi-Fi | Sends sensor counts to the backend |
-| Live updates | WebSocket | Streams current queue length and estimated wait time to the dashboard |
-| Notifications | Web Push | Notifies staff about high demand and suggested staffing changes |
-| Charts | Recharts | Displays live and historical occupancy and wait-time trends |
-| Local deployment | Docker Compose | Runs the web app, Go API, FastAPI service, and PostgreSQL together |
+Install [Bun 1.4.2](https://bun.sh/) and [Docker Desktop](https://www.docker.com/products/docker-desktop/), then start Docker Desktop. From the repository root, run:
 
-## How It Works
+```bash
+bun run dev
+```
 
-1. Sensors or a counter report cafeteria entry and exit counts.
-2. The Go API validates and stores incoming observations in PostgreSQL.
-3. The API broadcasts live queue updates to the dashboard over WebSocket.
-4. The FastAPI service uses recent and historical data to estimate waiting times and forecast demand.
-5. Queue simulations and predictions inform staffing recommendations for upcoming hours.
-6. The dashboard presents current conditions, predictions, and historical trends; Web Push can notify staff when action is recommended.
+This single command builds and starts PostgreSQL, the Go API, the FastAPI prediction service, and the Next.js dashboard. Open [http://localhost:3000](http://localhost:3000). Press Ctrl+C to stop the foreground process; use `bun run dev:down` to stop the containers.
 
-## Architecture Note
+The database starts with demonstration observations so the dashboard is useful before sensors are connected. Docker Compose retains the database in a named volume. Set `PUSHOVER_APP_TOKEN` and `PUSHOVER_USER_KEY` in a local `.env` file to enable Pushover; without them, the dashboard and recommendation flow still work, and no external notification is sent.
 
-Go with Chi is the primary application backend. FastAPI is a separate model-serving service used for prediction and scheduled retraining. The AI feature focuses on forecasting and capacity planning; it does not require a conversational assistant. Drizzle is used by the TypeScript workspace for schema and migration management, and the Go API uses pgx for PostgreSQL queries.
+## Technology stack
+
+| Layer | Choice | Role |
+| --- | --- | --- |
+| Frontend | Bun 1.4.2, Next.js 16, React 19, TypeScript, Tailwind CSS v4, Lucide and Phosphor icons | Student and staff dashboard |
+| API | Go, Chi, pgx | Sensor ingestion and dashboard data |
+| Database | PostgreSQL 17, versioned SQL migrations | Single source of truth for observations and measured waits |
+| Prediction service | Python, FastAPI, scikit-learn | Wait-time regression, staffing suggestion, scheduled retraining, and validation error |
+| Notifications | Pushover | Optional high-demand alerts for staff |
+| Local orchestration | Docker Compose, started by `bun run dev` | Starts the complete project with one command |
+
+The Go API owns observation writes and uses pgx for database queries. Plain SQL migrations replace Drizzle so the schema has one owner. FastAPI reads observations to train and serve the prediction model; it is not a conversational assistant. The web app consumes the Go API and does not connect to PostgreSQL directly. The frontend refreshes the dashboard every five seconds.
+
+The desktop interface follows Filika's restrained spacing, typography, white surfaces, and blue accent, adapted to QueueBrew's own brand and cafeteria data.
+
+## Data flow
+
+1. Entry and exit sensors send counts to `POST /api/observations` on the Go API. A manual counter can use the same endpoint.
+2. Go saves observations in PostgreSQL and computes current occupancy.
+3. FastAPI retrains periodically on measured waits and returns a wait estimate, staffing suggestion, and held-out validation mean absolute error.
+4. The dashboard shows queue status, a seven-day occupancy heat map, model error, and recommendations.
+5. When Pushover keys are configured, the API sends a rate-limited high-demand notification.
+
+Example manual observation:
+
+```bash
+curl -X POST http://localhost:8080/api/observations \
+  -H "Content-Type: application/json" \
+  -d '{"arrivals":5,"departures":2,"observedWaitMinutes":24}'
+```
+
+The planned sensor hardware is an Arduino Nano with two HC-SR04 sensors and Wi-Fi transfer, or another directional entry/exit counter. Physical sensor integration is the next stage; the current repository runs with demonstration data.
+
+## Project layout
+
+```text
+apps/web/       Next.js dashboard
+services/api/   Go API
+services/ai/    FastAPI model service
+db/             PostgreSQL schema and demonstration data
+compose.yaml    Complete local environment
+```

@@ -1,0 +1,54 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: queuebrew
+      POSTGRES_USER: queuebrew
+      POSTGRES_PASSWORD: queuebrew_dev
+    volumes:
+      - queuebrew_db:/var/lib/postgresql/data
+      - ./db/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U queuebrew -d queuebrew"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  ai:
+    build: ./services/ai
+    environment:
+      DATABASE_URL: postgresql://queuebrew:queuebrew_dev@db:5432/queuebrew
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  api:
+    build: ./services/api
+    environment:
+      DATABASE_URL: postgresql://queuebrew:queuebrew_dev@db:5432/queuebrew
+      AI_URL: http://ai:8000
+      PUSHOVER_APP_TOKEN: ${PUSHOVER_APP_TOKEN:-}
+      PUSHOVER_USER_KEY: ${PUSHOVER_USER_KEY:-}
+    depends_on:
+      db:
+        condition: service_healthy
+      ai:
+        condition: service_started
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  web:
+    build: ./apps/web
+    environment:
+      API_URL: http://api:8080
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:3000:3000"
+
+volumes:
+  queuebrew_db:

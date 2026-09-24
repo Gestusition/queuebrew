@@ -1,0 +1,9 @@
+{
+  "name": "queuebrew",
+  "private": true,
+  "packageManager": "bun@1.4.2",
+  "scripts": {
+    "dev": "docker compose up --build",
+    "dev:down": "docker compose down"
+  }
+}

@@ -1,0 +1,10 @@
+[lint]
+# Rules that conflict with FastAPI conventions or the existing code style.
+ignore = [
+    "B008",    # Function calls in default arguments — required by FastAPI (Body, Query, Depends …)
+    "BLE001",  # Blind except Exception — acceptable in this codebase's error-handling style
+    "LOG015",  # root-logger warning() calls — project uses the root logger intentionally
+]
+
+[format]
+line-length = 120

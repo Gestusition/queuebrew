@@ -1,14 +1,13 @@
 import asyncio
 from contextlib import asynccontextmanager
 
+import model
+from config import FRONTEND_ORIGIN, validate_runtime_config
+from database import initialize_database
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
-
-import model
-from config import FRONTEND_ORIGIN, validate_runtime_config
-from database import initialize_database
 from notifications import router as push_router
 from observations import router as observations_router
 from tickets import router as tickets_router
@@ -66,8 +65,10 @@ async def validation_error(request: Request, error: RequestValidationError):
     if request.url.path.startswith("/api/"):
         path = request.url.path
         detail = (
-            "Invalid observation" if path == "/api/observations"
-            else "Invalid push subscription" if path.endswith("/subscription")
+            "Invalid observation"
+            if path == "/api/observations"
+            else "Invalid push subscription"
+            if path.endswith("/subscription")
             else "Invalid ticket"
         )
         return PlainTextResponse(f"{detail}\n", status_code=400)

@@ -10,16 +10,12 @@ def erlang_c_wait_minutes(arrivals_per_hour: float, service_per_hour: float, ser
         return math.inf
     offered_load = arrivals_per_hour / service_per_hour
     partial = sum(offered_load**n / math.factorial(n) for n in range(servers))
-    last = offered_load**servers / (
-        math.factorial(servers) * (1 - offered_load / servers)
-    )
+    last = offered_load**servers / (math.factorial(servers) * (1 - offered_load / servers))
     probability_wait = last / (partial + last)
     return 60 * probability_wait / (servers * service_per_hour - arrivals_per_hour)
 
 
-def simulate_wait_minutes(
-    arrivals_per_hour: float, service_per_hour: float, servers: int, seed: int
-) -> float:
+def simulate_wait_minutes(arrivals_per_hour: float, service_per_hour: float, servers: int, seed: int) -> float:
     if arrivals_per_hour <= 0:
         return 0.0
     if service_per_hour <= 0 or servers <= 0:
@@ -41,16 +37,12 @@ def simulate_wait_minutes(
     return sum(waits[100:]) / len(waits[100:])
 
 
-def recommend_servers(
-    arrivals_per_hour: float, service_per_hour: float, hour: int, target_wait: float = 10
-) -> dict:
+def recommend_servers(arrivals_per_hour: float, service_per_hour: float, hour: int, target_wait: float = 10) -> dict:
     for servers in range(1, 13):
         utilization = arrivals_per_hour / (servers * service_per_hour)
         analytical = erlang_c_wait_minutes(arrivals_per_hour, service_per_hour, servers)
         if utilization <= 0.85 and analytical <= target_wait:
-            simulated = simulate_wait_minutes(
-                arrivals_per_hour, service_per_hour, servers, seed=hour + 41027
-            )
+            simulated = simulate_wait_minutes(arrivals_per_hour, service_per_hour, servers, seed=hour + 41027)
             return {
                 "hour": hour,
                 "arrivalRate": round(arrivals_per_hour, 2),

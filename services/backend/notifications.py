@@ -6,11 +6,6 @@ import time
 import urllib.parse
 import urllib.request
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
-from pywebpush import WebPushException, webpush
-
 from config import (
     PUSHOVER_APP_TOKEN,
     PUSHOVER_USER_KEY,
@@ -20,6 +15,10 @@ from config import (
     checked_ticket_id,
 )
 from database import connection, utc_now
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from pywebpush import WebPushException, webpush
 
 router = APIRouter()
 _alert_lock = threading.Lock()
@@ -34,16 +33,16 @@ def send_pushover(occupancy: int) -> None:
         if time.monotonic() - _last_alert < 30 * 60:
             return
         _last_alert = time.monotonic()
-    body = urllib.parse.urlencode({
-        "token": PUSHOVER_APP_TOKEN,
-        "user": PUSHOVER_USER_KEY,
-        "title": "QueueBrew high demand",
-        "message": f"Current occupancy is {occupancy}. Review the staffing recommendation.",
-    }).encode("utf-8")
+    body = urllib.parse.urlencode(
+        {
+            "token": PUSHOVER_APP_TOKEN,
+            "user": PUSHOVER_USER_KEY,
+            "title": "QueueBrew high demand",
+            "message": f"Current occupancy is {occupancy}. Review the staffing recommendation.",
+        }
+    ).encode("utf-8")
     try:
-        request = urllib.request.Request(
-            "https://api.pushover.net/1/messages.json", data=body, method="POST"
-        )
+        request = urllib.request.Request("https://api.pushover.net/1/messages.json", data=body, method="POST")
         with urllib.request.urlopen(request, timeout=4) as response:
             if response.status != 200:
                 logging.warning("Pushover returned HTTP %s", response.status)
@@ -61,8 +60,12 @@ def valid_push_endpoint(endpoint: str) -> bool:
     except ValueError:
         return False
     if (
-        parsed.scheme != "https" or not host or parsed.username or parsed.password
-        or parsed.fragment or port not in (None, 443)
+        parsed.scheme != "https"
+        or not host
+        or parsed.username
+        or parsed.password
+        or parsed.fragment
+        or port not in (None, 443)
     ):
         return False
     try:
@@ -105,9 +108,7 @@ def save_subscription(ticket_id: str, payload: SubscriptionInput):
     if not valid_push_endpoint(payload.endpoint):
         raise HTTPException(status_code=400, detail="Invalid push subscription")
     with connection() as db:
-        if not db.execute(
-            "SELECT 1 FROM tickets WHERE id = ?", (str(ticket_id),)
-        ).fetchone():
+        if not db.execute("SELECT 1 FROM tickets WHERE id = ?", (str(ticket_id),)).fetchone():
             raise HTTPException(status_code=404, detail="Ticket not found")
         db.execute(
             """INSERT INTO push_subscriptions
@@ -118,8 +119,11 @@ def save_subscription(ticket_id: str, payload: SubscriptionInput):
                  p256dh = excluded.p256dh,
                  auth = excluded.auth""",
             (
-                str(ticket_id), payload.endpoint, payload.keys.p256dh,
-                payload.keys.auth, utc_now(),
+                str(ticket_id),
+                payload.endpoint,
+                payload.keys.p256dh,
+                payload.keys.auth,
+                utc_now(),
             ),
         )
     return JSONResponse({"subscribed": True}, status_code=201)
@@ -134,11 +138,13 @@ def notify_ticket_turn(ticket_id: str, number: int) -> None:
             (ticket_id,),
         ).fetchall()
     subject = VAPID_SUBJECT if VAPID_SUBJECT.startswith("https://") else f"mailto:{VAPID_SUBJECT}"
-    payload = json.dumps({
-        "title": "QueueBrew",
-        "body": f"Ticket #{number} is now called.",
-        "url": f"/ticket?id={ticket_id}",
-    })
+    payload = json.dumps(
+        {
+            "title": "QueueBrew",
+            "body": f"Ticket #{number} is now called.",
+            "url": f"/ticket?id={ticket_id}",
+        }
+    )
     for row in rows:
         try:
             webpush(

@@ -5,12 +5,11 @@ from datetime import datetime, timedelta, timezone
 from threading import Lock
 from zoneinfo import ZoneInfo
 
+from database import connection
+from queue_model import recommend_servers
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error
-
-from database import connection
-from queue_model import recommend_servers
 
 LOCAL_TIME = ZoneInfo("Europe/Istanbul")
 state_lock = Lock()
@@ -75,9 +74,7 @@ def retrain() -> None:
     targets = []
     for event, occupancy, category, wait in samples:
         local = event.astimezone(LOCAL_TIME)
-        features.append(
-            model_features(occupancy, local.hour, (local.weekday() + 1) % 7, category)
-        )
+        features.append(model_features(occupancy, local.hour, (local.weekday() + 1) % 7, category))
         targets.append(wait)
     split = max(8, int(len(samples) * 0.8))
     estimator = (
@@ -97,9 +94,7 @@ def retrain() -> None:
 
 
 def capacity_plan() -> dict:
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(
-        timespec="microseconds"
-    ).replace("+00:00", "Z")
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="microseconds").replace("+00:00", "Z")
     with connection() as db:
         arrivals = db.execute(
             """SELECT recorded_at, arrivals FROM observations
@@ -123,8 +118,7 @@ def capacity_plan() -> dict:
         days[event.hour].add(event.date())
     seconds = [float(row["service_seconds"]) for row in service_observations]
     seconds.extend(
-        (parse_time(row["completed_at"]) - parse_time(row["called_at"])).total_seconds()
-        for row in completed_tickets
+        (parse_time(row["completed_at"]) - parse_time(row["called_at"])).total_seconds() for row in completed_tickets
     )
     seconds = [value for value in seconds if 0 < value <= 3600]
     service_mean = sum(seconds) / len(seconds) if seconds else None
@@ -192,9 +186,7 @@ def prediction(occupancy: int, hour: int, day_of_week: int | None = None, menu_c
             "algorithm": "M/M/c",
         }
     day = day_of_week if day_of_week is not None else (datetime.now(LOCAL_TIME).weekday() + 1) % 7
-    wait = max(0, min(180, float(estimator.predict(
-        [model_features(occupancy, hour, day, menu_category)]
-    )[0])))
+    wait = max(0, min(180, float(estimator.predict([model_features(occupancy, hour, day, menu_category)])[0])))
     return {
         "waitMinutes": round(wait, 1),
         "recommendedStaff": staffing["recommendedStaff"] if staffing else None,
@@ -214,14 +206,25 @@ def arena_csv() -> str:
     plan = refresh_plan_cache()
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow([
-        "hour", "arrival_rate_per_hour", "mean_service_seconds",
-        "recommended_servers", "mmc_wait_minutes", "simulation_wait_minutes",
-    ])
+    writer.writerow(
+        [
+            "hour",
+            "arrival_rate_per_hour",
+            "mean_service_seconds",
+            "recommended_servers",
+            "mmc_wait_minutes",
+            "simulation_wait_minutes",
+        ]
+    )
     for row in plan["hours"]:
-        writer.writerow([
-            row["hour"], row["arrivalRate"], plan["serviceSecondsMean"],
-            row["recommendedStaff"], row["analyticalWaitMinutes"],
-            row["simulatedWaitMinutes"],
-        ])
+        writer.writerow(
+            [
+                row["hour"],
+                row["arrivalRate"],
+                plan["serviceSecondsMean"],
+                row["recommendedStaff"],
+                row["analyticalWaitMinutes"],
+                row["simulatedWaitMinutes"],
+            ]
+        )
     return output.getvalue()

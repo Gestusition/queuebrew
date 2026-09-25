@@ -15,9 +15,12 @@ def utc_now() -> str:
 def as_utc(value: str | None) -> str | None:
     if value is None:
         return None
-    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc).isoformat(
-        timespec="microseconds"
-    ).replace("+00:00", "Z")
+    return (
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+        .astimezone(timezone.utc)
+        .isoformat(timespec="microseconds")
+        .replace("+00:00", "Z")
+    )
 
 
 def open_connection() -> sqlite3.Connection:
@@ -45,10 +48,7 @@ def initialize_database() -> None:
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
     with connection() as db:
         db.execute("PRAGMA journal_mode = WAL")
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS schema_migrations "
-            "(version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
-        )
+        db.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)")
         applied = {row[0] for row in db.execute("SELECT version FROM schema_migrations")}
         for path in sorted(MIGRATIONS_PATH.glob("[0-9][0-9][0-9]_*.sql")):
             if path.name in applied:

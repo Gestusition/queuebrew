@@ -46,7 +46,7 @@ def validate_runtime_config() -> None:
     if SENSOR_API_KEY == STAFF_API_KEY:
         raise RuntimeError("SENSOR_API_KEY and STAFF_API_KEY must differ")
     subject = VAPID_SUBJECT
-    if subject.endswith("@example.com") or subject.endswith(".local"):
+    if subject.endswith(("@example.com", ".local")):
         raise RuntimeError("VAPID_SUBJECT must be a real contact")
     if not (subject.startswith("https://") or ("@" in subject and ":" not in subject)):
         raise RuntimeError("VAPID_SUBJECT must be an email address or HTTPS URL")

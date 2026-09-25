@@ -1,12 +1,11 @@
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, field_validator
-
 from config import checked_ticket_id, require_key
 from database import as_utc, connection, utc_now
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from notifications import notify_ticket_turn
+from pydantic import BaseModel, ConfigDict, field_validator
 
 router = APIRouter()
 
@@ -127,9 +126,7 @@ def cancel_ticket(ticket_id: str):
         ).fetchone()
         if row is None:
             raise HTTPException(status_code=409, detail="Only waiting tickets can be cancelled")
-        db.execute(
-            "DELETE FROM push_subscriptions WHERE ticket_id = ?", (str(ticket_id),)
-        )
+        db.execute("DELETE FROM push_subscriptions WHERE ticket_id = ?", (str(ticket_id),))
     return ticket_payload(row)
 
 

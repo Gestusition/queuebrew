@@ -1,5 +1,7 @@
 # QueueBrew
 
+![CI](../../actions/workflows/ci.yml/badge.svg)
+
 QueueBrew collects cafeteria arrivals and service measurements, displays the live queue, issues student tickets, predicts waiting time, and recommends staffing for busy hours.
 
 ## Tech stack

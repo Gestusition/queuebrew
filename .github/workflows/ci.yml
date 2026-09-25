@@ -13,7 +13,7 @@ concurrency:
 jobs:
   # ── Frontend (Next.js / Bun) ──────────────────────────────────
   frontend:
-    name: Frontend – lint & build
+    name: Frontend – lint, type-check & build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -27,6 +27,9 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: ESLint
+        run: bunx next lint
 
       - name: TypeScript type-check
         run: bunx tsc --noEmit
@@ -55,11 +58,47 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Ruff lint
+        uses: astral-sh/ruff-action@v3
+        with:
+          src: services/backend
+          args: check
+
+      - name: Ruff format check
+        uses: astral-sh/ruff-action@v3
+        with:
+          src: services/backend
+          args: format --check
+
       - name: Python syntax check
         run: python -m py_compile app.py
 
       - name: Import validation
         run: python -c "import app; print('All imports OK')"
+
+  # ── Security audit ───────────────────────────────────────────
+  security:
+    name: Security – dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Audit frontend dependencies
+        working-directory: apps/web
+        run: bun install --frozen-lockfile && bun audit || true
+
+      - name: Audit backend dependencies
+        run: |
+          pip install pip-audit
+          pip-audit -r services/backend/requirements.txt
 
   # ── Docker build ──────────────────────────────────────────────
   docker:
@@ -68,8 +107,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: docker/setup-buildx-action@v3
+
       - name: Build backend image
-        run: docker build -t queuebrew-api ./services/backend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./services/backend
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
       - name: Build frontend image
-        run: docker build --target production -t queuebrew-web ./apps/web
+        uses: docker/build-push-action@v6
+        with:
+          context: ./apps/web
+          target: production
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

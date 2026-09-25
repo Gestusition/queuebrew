@@ -3,6 +3,7 @@
 !.env.example
 !.env.production.example
 .next/
+*.tsbuildinfo
 node_modules/
 __pycache__/
 *.pyc

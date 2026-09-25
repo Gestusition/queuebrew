@@ -3,7 +3,7 @@ import { ServiceWorker } from "./service-worker";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "QueueBrew — cafeteria operations",
+  title: "QueueBrew",
   description: "Live cafeteria queue monitoring and capacity planning.",
   manifest: "/manifest.webmanifest",
 };

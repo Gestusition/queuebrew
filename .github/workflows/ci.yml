@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── Frontend (Next.js / Bun) ──────────────────────────────────
+  frontend:
+    name: Frontend – lint & build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: TypeScript type-check
+        run: bunx tsc --noEmit
+
+      - name: Build Next.js
+        run: bun run build
+
+  # ── Backend (Python / FastAPI) ────────────────────────────────
+  backend:
+    name: Backend – lint & validate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: services/backend/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Python syntax check
+        run: python -m py_compile app.py
+
+      - name: Import validation
+        run: python -c "import app; print('All imports OK')"
+
+  # ── Docker build ──────────────────────────────────────────────
+  docker:
+    name: Docker – build images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build backend image
+        run: docker build -t queuebrew-api ./services/backend
+
+      - name: Build frontend image
+        run: docker build --target production -t queuebrew-web ./apps/web

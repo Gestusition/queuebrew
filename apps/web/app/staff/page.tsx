@@ -60,7 +60,12 @@ export default function StaffPage() {
     <div className={styles.page}>
       <header className={styles.header}>
         <div className={styles.headerInner}>
-          <a className={styles.brand} href="/"><span className={styles.mark}><Coffee size={19} weight="bold" /></span>QueueBrew</a>
+          <div className={styles.identity}>
+            <a className={styles.brand} href="/"><span className={styles.mark}><Coffee size={19} weight="bold" /></span>QueueBrew</a>
+            <span className={styles.identitySlash} aria-hidden="true">/</span>
+            <span className={styles.workspaceAvatar} aria-hidden="true">C</span>
+            <strong className={styles.workspaceName}>Cafeteria</strong>
+          </div>
           <a className={styles.back} href="/"><ArrowLeft size={16} /> Dashboard</a>
         </div>
       </header>

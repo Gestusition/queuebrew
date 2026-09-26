@@ -174,10 +174,10 @@ export default function TicketPage() {
             </div>
           </section>
           <section className={styles.card}>
-            <div className={styles.cardLabel}><Clock3 size={18} /> Current queue</div>
+            <div className={styles.cardLabel}><Clock3 size={18} /> Sensor occupancy</div>
             <div className={styles.cardBody}>
-            <div className={styles.metric}>{queue?.hasData ? queue.occupancy : "—"}{queue?.hasData && <span>people</span>}</div>
-            <p className={styles.detail}>{!queue?.hasData ? "Sensor count unavailable. Your ticket position uses issued tickets." : queue.prediction ? `Estimated wait: ${Math.round(queue.prediction.waitMinutes)} minutes` : "Waiting for measured wait data."}</p>
+            <div className={styles.metric}>{queue?.hasData ? queue.occupancy : "—"}{queue?.hasData && <> <span>{queue.occupancy === 1 ? "person" : "people"}</span></>}</div>
+            <p className={styles.detail}>{!queue?.hasData ? "Sensor count unavailable. Your ticket position uses issued tickets." : queue.prediction ? `Estimated wait: ${Math.round(queue.prediction.waitMinutes)} minutes. Ticket position uses issued tickets.` : "Sensor count is separate from ticket position. Waiting for measured wait data."}</p>
             <p className={styles.polling}>Updates automatically every 5 seconds.</p>
             </div>
           </section>

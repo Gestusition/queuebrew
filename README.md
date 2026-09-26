@@ -27,7 +27,7 @@ The student ticket app is at [http://localhost:3000/ticket](http://localhost:300
 
 ## Ticket behavior
 
-The browser displays one active ticket at a time. While a ticket is **waiting**, its holder can cancel it and take another. After it is **called**, staff complete the service in `/staff`; the **Take another ticket** button then appears. This is a per-browser display rule, not proof of a person's identity across devices. Ticket position comes from issued tickets. The separate **Current queue** sensor count shows `—` until the physical counter supplies readings.
+The browser displays one active ticket at a time. While a ticket is **waiting**, its holder can cancel it and take another. After it is **called**, staff complete the service in `/staff`; the **Take another ticket** button then appears. This is a per-browser display rule, not proof of a person's identity across devices. Ticket position comes from issued tickets. The separate **Sensor occupancy** count shows `—` until the physical counter supplies readings; it is not the number of tickets ahead.
 
 ## Production run
 

@@ -203,13 +203,13 @@ test.describe.serial("live cafeteria journey", () => {
     expect(await retry.json()).toEqual({ duplicate: true });
 
     await page.goto("/ticket");
-    await expect(page.getByText("2people")).toBeVisible();
+    await expect(page.getByText("2 people")).toBeVisible();
     const departure = await request.post(`${apiURL}/api/observations`, {
       headers: sensorHeaders,
       data: { arrivals: 0, departures: 1, eventId: crypto.randomUUID() },
     });
     expect(departure.status()).toBe(201);
-    await expect(page.getByText("1people")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("1 person")).toBeVisible({ timeout: 10_000 });
     const dashboard = await (await request.get(`${apiURL}/api/dashboard`)).json();
     expect(dashboard.occupancy).toBe(1);
     expect(dashboard.waitingTickets).toBe(0);
@@ -226,7 +226,7 @@ test.describe.serial("live cafeteria journey", () => {
         for (const state of ["initial", "active"]) {
           if (state === "active" && route === "/ticket") {
             await page.getByRole("button", { name: "Take a ticket" }).click();
-            await expect(page.locator("[data-status='waiting']")).toBeVisible();
+            await expect(page.locator("[data-status='waiting']")).toHaveText("0 ahead of you");
           }
           if (state === "active" && route === "/staff") {
             await page.getByLabel("Staff API key").fill("e2e-staff-key");
@@ -235,6 +235,7 @@ test.describe.serial("live cafeteria journey", () => {
           }
           const horizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
           expect(horizontalOverflow, `${route} ${state} should not scroll horizontally at 390px`).toBeLessThanOrEqual(1);
+          await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
           await page.screenshot({ path: testInfo.outputPath(`${route.slice(1)}-${state}.png`), fullPage: true });
           const results = await new AxeBuilder({ page })
             .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -259,9 +260,11 @@ test.describe.serial("live cafeteria journey", () => {
       const firstCard = await cards.nth(0).boundingBox();
       const secondCard = await cards.nth(1).boundingBox();
       expect(firstCard?.y).toBe(secondCard?.y);
+      await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
       await page.screenshot({ path: testInfo.outputPath("ticket-desktop.png"), fullPage: true });
       await page.goto("/staff");
       await expect(page.getByRole("heading", { name: "Staff console" })).toBeVisible();
+      await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
       await page.screenshot({ path: testInfo.outputPath("staff-desktop.png"), fullPage: true });
     } finally {
       await desktop.close();

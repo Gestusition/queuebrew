@@ -35,6 +35,45 @@ jobs:
       - name: Build Next.js
         run: bun run build
 
+  end-to-end:
+    name: End-to-end – live ticket and sensor journeys
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: services/backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: pip install -r services/backend/requirements.txt
+
+      - name: Install web dependencies
+        working-directory: apps/web
+        run: bun install --frozen-lockfile
+
+      - name: Install Chromium
+        working-directory: apps/web
+        run: bunx playwright install --with-deps chromium
+
+      - name: Run end-to-end journeys
+        working-directory: apps/web
+        run: bun run test:e2e
+
+      - name: Upload failure traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: queuebrew-e2e-traces
+          path: apps/web/test-results/
+          retention-days: 7
+
   # ── Backend (Python / FastAPI) ────────────────────────────────
   backend:
     name: Backend – lint & validate

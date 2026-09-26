@@ -129,15 +129,21 @@ export default function TicketPage() {
     <div className={styles.page}>
       <header className={styles.header}>
         <div className={styles.headerInner}>
-          <a className={styles.brand} href="/"><span className={styles.mark}><Coffee size={19} weight="bold" /></span>QueueBrew</a>
-          <a className={styles.back} href="/"><ArrowLeft size={16} /> Staff dashboard</a>
+          <div className={styles.identity}>
+            <a className={styles.brand} href="/"><span className={styles.mark}><Coffee size={19} weight="bold" /></span>QueueBrew</a>
+            <span className={styles.identitySlash} aria-hidden="true">/</span>
+            <span className={styles.workspaceAvatar} aria-hidden="true">C</span>
+            <strong className={styles.workspaceName}>Cafeteria</strong>
+          </div>
+          <a className={styles.back} href="/"><ArrowLeft size={16} /> Dashboard</a>
         </div>
       </header>
       <main className={styles.main}>
-        <div className={styles.heading}><p>CAFETERIA / LIVE QUEUE</p><h1>Your place in line.</h1><span>Take a ticket and follow its status here.</span></div>
+        <div className={styles.heading}><h1>Your place in line.</h1><p>Take a ticket and follow its status here.</p></div>
         <div className={styles.grid}>
           <section className={styles.card}>
             <div className={styles.cardLabel}><TicketIcon size={18} /> Your ticket</div>
+            <div className={styles.cardBody}>
             {ticket ? (
               <>
                 <div className={styles.ticketNumber}>#{ticket.number}</div>
@@ -165,12 +171,15 @@ export default function TicketPage() {
                 <button className={styles.primaryButton} type="button" disabled={busy} onClick={joinQueue}>{busy ? "Issuing ticket..." : "Take a ticket"}</button>
               </>
             )}
+            </div>
           </section>
           <section className={styles.card}>
             <div className={styles.cardLabel}><Clock3 size={18} /> Current queue</div>
+            <div className={styles.cardBody}>
             <div className={styles.metric}>{queue?.hasData ? queue.occupancy : "—"}{queue?.hasData && <span>people</span>}</div>
             <p className={styles.detail}>{!queue?.hasData ? "Sensor count unavailable. Your ticket position uses issued tickets." : queue.prediction ? `Estimated wait: ${Math.round(queue.prediction.waitMinutes)} minutes` : "Waiting for measured wait data."}</p>
             <p className={styles.polling}>Updates automatically every 5 seconds.</p>
+            </div>
           </section>
         </div>
         {message && <p className={styles.message} role="status">{message}</p>}

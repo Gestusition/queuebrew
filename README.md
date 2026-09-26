@@ -87,6 +87,23 @@ For a deployed API, also set `QUEUEBREW_API_URL` to its HTTPS address and use th
 
 The application uses **SQLite**, matching the instructor's table. The browser and serial bridge both call the same FastAPI service; there is no second backend or application API proxy.
 
+## Automated end-to-end checks
+
+The browser suite starts a real FastAPI server and Next.js app, then uses a fresh temporary SQLite database for each run. It covers initial responses from every backend route, two student browsers (including a mobile viewport), ticket order and persistence, invalid staff credentials, staff call and completion, cancellation, sensor authentication and input validation, duplicate event retries, and live occupancy updates. It also checks phone-width horizontal overflow and runs automated WCAG A/AA checks on the ticket and staff pages. Failure screenshots and traces aid visual review; there is no pixel-by-pixel visual regression baseline. It uses test-only keys and disables external notification senders.
+
+Install the backend and web dependencies and Chromium, then run from `apps/web`:
+
+```bash
+python -m pip install -r ../../services/backend/requirements.txt
+bun install --frozen-lockfile
+bunx playwright install chromium
+bun run test:e2e
+```
+
+The suite uses ports 13000 and 18080 and refuses to reuse an existing server. CI runs the same suite on each push and pull request to `main`. These checks do not verify physical sensor calibration, notification delivery to a device, or an Arena run.
+
+When adding or changing a backend route, add a behavior assertion to `apps/web/e2e/queue.spec.ts` and update its `coveredRoutes` inventory. The inventory is compared with FastAPI's OpenAPI schema, so a newly declared route fails CI until its coverage is reviewed. The suite also compares Next.js page files with `coveredPages`; add a browser journey when introducing a new page. Keep test data inside the suite's isolated SQLite database.
+
 ## Validation still required
 
 Physical sensor calibration, actual Pushover/Web Push delivery, and the Arena comparison must be verified when the hardware, credentials, and Arena are available. Production Web Push requires HTTPS. The CSV export and simulation inputs are prepared for the Arena comparison.

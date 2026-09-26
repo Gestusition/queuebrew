@@ -106,11 +106,15 @@ function demoData(): Dashboard {
     const date = new Date();
     date.setDate(date.getDate() - daysAgo);
     const day = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+    const recentWeek = daysAgo < 7;
+    const lunchPeak = recentWeek ? 35 : 23;
+    const eveningPeak = recentWeek ? 6 : 15;
+    const dayFactor = date.getDay() === 0 || date.getDay() === 6 ? 0.7 : 1;
     for (const hour of hours) {
       const occupancy = Math.max(4, Math.round(
-        8 + 29 * Math.exp(-Math.pow((hour - 12.5) / 2.1, 2))
-          + 9 * Math.exp(-Math.pow((hour - 18) / 2.4, 2))
-          + 3 * Math.cos(daysAgo * 0.9),
+        (8 + lunchPeak * Math.exp(-Math.pow((hour - 12.5) / 2.1, 2))
+          + eveningPeak * Math.exp(-Math.pow((hour - 18) / 2.4, 2))) * dayFactor
+          + 2 * Math.cos(daysAgo * 0.9),
       ));
       heatmap.push({ day, hour, occupancy });
     }
@@ -253,7 +257,7 @@ function Breakdown({ data, days }: { data: Dashboard; days: RangeDays }) {
   const cells = data.heatmap.filter((cell) => selectedDays.includes(cell.day));
   const total = cells.reduce((sum, cell) => sum + cell.occupancy, 0);
   return (
-    <section className={styles.analyticsSurface}>
+    <section className={styles.analyticsSurface} aria-label={`Service period occupancy over the last ${days} days`}>
       <div className={styles.surfaceHeading}><h2>By service period</h2><span>Share of occupancy</span></div>
       <div className={styles.analyticsInset + " " + styles.breakdown}>
         {periods.map((period) => {

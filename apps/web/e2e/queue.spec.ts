@@ -95,9 +95,9 @@ test.describe.serial("live cafeteria journey", () => {
     expect((await request.post(`${apiURL}/api/tickets`, { data: { menuCategory: "invalid" } })).status()).toBe(400);
   });
 
-  test("dashboard navigation and demo mode stay separate from live data", async ({ browser, request }) => {
+  test("dashboard navigation and demo mode stay separate from live data", async ({ browser, request }, testInfo) => {
     expect(discoverPages(resolve(__dirname, "../app")).sort(), "Add a browser journey when a frontend page changes.").toEqual(coveredPages);
-    const context = await browser.newContext();
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1100 } });
     try {
       const page = await context.newPage();
       await page.goto("/");
@@ -110,6 +110,23 @@ test.describe.serial("live cafeteria journey", () => {
       await expect(demoSwitch).toHaveAttribute("aria-checked", "true");
       await page.getByRole("button", { name: "Dashboard", exact: true }).click();
       await expect(page.getByText("Demo mode", { exact: true })).toBeVisible();
+      const monthlyBreakdown = await page.getByRole("region", { name: "Service period occupancy over the last 30 days" }).innerText();
+      const monthlyChart = await page.getByRole("img", { name: "Peak queue length over the last 30 days" }).locator("path").getAttribute("d");
+      const currentQueue = page.locator("section").filter({ has: page.getByText("Current queue", { exact: true }) }).locator("strong");
+      const currentCount = await currentQueue.innerText();
+      await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
+      await page.screenshot({ path: testInfo.outputPath("dashboard-demo-30.png"), fullPage: true });
+      await page.getByRole("button", { name: "Dashboard date range" }).click();
+      await page.getByRole("menuitemradio", { name: "Last 7 days" }).click();
+      const weeklyBreakdown = await page.getByRole("region", { name: "Service period occupancy over the last 7 days" }).innerText();
+      const weeklyChart = await page.getByRole("img", { name: "Peak queue length over the last 7 days" }).locator("path").getAttribute("d");
+      expect(weeklyBreakdown).not.toBe(monthlyBreakdown);
+      expect(weeklyChart).not.toBe(monthlyChart);
+      await expect(currentQueue).toHaveText(currentCount);
+      await page.screenshot({ path: testInfo.outputPath("dashboard-demo-7.png"), fullPage: true });
+      await page.getByRole("button", { name: "Dashboard date range" }).click();
+      await page.getByRole("menuitemradio", { name: "Last 30 days" }).click();
+      await expect.poll(() => page.getByRole("region", { name: "Service period occupancy over the last 30 days" }).innerText()).toBe(monthlyBreakdown);
       await page.reload();
       await expect(page.getByText("Demo mode", { exact: true })).toBeVisible();
       expect((await (await request.get(`${apiURL}/api/dashboard`)).json()).hasData).toBe(false);

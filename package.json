@@ -3,7 +3,7 @@
   "private": true,
   "packageManager": "bun@1.4.2",
   "scripts": {
-    "dev": "docker compose -f compose.yaml -f compose.dev.yaml up --build --watch --force-recreate --remove-orphans",
+    "dev": "python scripts/develop.py",
     "dev:down": "docker compose -f compose.yaml -f compose.dev.yaml down --remove-orphans",
     "start:prod": "docker compose --env-file .env.production -f compose.yaml -f compose.production.yaml up --build --force-recreate --remove-orphans",
     "stop:prod": "docker compose --env-file .env.production -f compose.yaml -f compose.production.yaml down --remove-orphans",

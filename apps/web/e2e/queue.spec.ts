@@ -231,6 +231,10 @@ test.describe.serial("live cafeteria journey", () => {
     expect(dashboard.occupancy).toBe(1);
     expect(dashboard.waitingTickets).toBe(0);
     expect(dashboard.dataSource).toBe("sensor");
+    await page.goto("/");
+    const currentQueue = page.locator("section").filter({ has: page.getByText("Current queue", { exact: true }) }).locator("strong");
+    await expect(currentQueue).toHaveText("1");
+    await expect(page.getByText("Waiting for live sensor readings.", { exact: false })).toHaveCount(0);
   });
 
   test("ticket and staff pages fit phone and desktop layouts and pass accessibility checks", async ({ browser }, testInfo) => {

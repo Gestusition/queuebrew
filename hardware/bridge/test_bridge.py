@@ -1,0 +1,105 @@
+import io
+import importlib
+import os
+import unittest
+from contextlib import redirect_stdout
+from threading import Event
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import bridge
+
+
+class PollLimit:
+    def __init__(self, limit=4):
+        self.polls = 0
+        self.limit = limit
+
+    def is_set(self):
+        return self.polls >= self.limit
+
+    def wait(self, _):
+        self.polls += 1
+        return self.is_set()
+
+
+class BridgeConnectionTest(unittest.TestCase):
+    def test_blank_local_settings_use_the_same_defaults_as_compose(self):
+        try:
+            with patch.dict(os.environ, {"SENSOR_API_KEY": "", "SERIAL_BAUD": "", "QUEUEBREW_API_URL": ""}):
+                importlib.reload(bridge)
+                self.assertEqual(bridge.API_KEY, "queuebrew-local-sensor")
+                self.assertEqual(bridge.API_URL, "http://127.0.0.1:8080")
+                self.assertEqual(bridge.BAUD, 115200)
+        finally:
+            importlib.reload(bridge)
+
+    def test_no_card_waits_without_repeated_errors(self):
+        output = io.StringIO()
+        with patch.object(bridge, "PORT", ""), patch.object(bridge.list_ports, "comports", return_value=[]), \
+                patch.object(bridge.serial, "Serial") as serial_port, redirect_stdout(output):
+            bridge.main(PollLimit())
+        self.assertEqual(output.getvalue().strip(), "No card detected. Waiting to plug in...")
+        serial_port.assert_not_called()
+
+    def test_plugging_in_after_waiting_connects_and_sends_a_crossing(self):
+        port = SimpleNamespace(device="COM7", vid=0x2341)
+        stop = Event()
+        device = MagicMock()
+
+        def crossing():
+            stop.set()
+            return b'{"arrivals":1,"departures":0}\n'
+
+        device.readline.side_effect = crossing
+        output = io.StringIO()
+        with patch.object(bridge, "PORT", ""), \
+                patch.object(bridge.list_ports, "comports", side_effect=[[], [port]]), \
+                patch.object(bridge.serial, "Serial") as serial_port, \
+                patch.object(bridge, "send_event") as send, redirect_stdout(output):
+            serial_port.return_value.__enter__.return_value = device
+            bridge.main(stop)
+        self.assertIn("No card detected. Waiting to plug in...", output.getvalue())
+        self.assertIn("Card connected on COM7", output.getvalue())
+        serial_port.assert_called_once_with("COM7", bridge.BAUD, timeout=2)
+        payload = send.call_args.args[0]
+        self.assertEqual((payload["arrivals"], payload["departures"]), (1, 0))
+        self.assertTrue(payload["eventId"])
+
+    def test_busy_port_reports_once_instead_of_claiming_no_card(self):
+        port = SimpleNamespace(device="COM7", vid=0x2341)
+        output = io.StringIO()
+        with patch.object(bridge, "PORT", ""), patch.object(bridge.list_ports, "comports", return_value=[port]), \
+                patch.object(bridge.serial, "Serial", side_effect=bridge.serial.SerialException("busy")), \
+                redirect_stdout(output):
+            bridge.main(PollLimit())
+        self.assertEqual(len(output.getvalue().splitlines()), 1)
+        self.assertIn("port is unavailable", output.getvalue())
+        self.assertNotIn("No card detected", output.getvalue())
+
+    def test_multiple_candidates_require_an_explicit_port(self):
+        ports = [SimpleNamespace(device="COM7", vid=0x2341), SimpleNamespace(device="COM8", vid=0x1A86)]
+        with patch.object(bridge, "PORT", ""):
+            selected, message = bridge.choose_port(ports)
+            self.assertIsNone(selected)
+            self.assertIn("Set SERIAL_PORT", message)
+        with patch.object(bridge, "PORT", "COM8"):
+            self.assertEqual(bridge.choose_port(ports)[0], "COM8")
+
+    def test_unplugging_returns_to_quiet_waiting(self):
+        port = SimpleNamespace(device="COM7", vid=0x2341)
+        scans = iter([[port], [], [], [], []])
+        device = MagicMock()
+        device.readline.side_effect = bridge.serial.SerialException("disconnected")
+        output = io.StringIO()
+        with patch.object(bridge, "PORT", ""), \
+                patch.object(bridge.list_ports, "comports", side_effect=lambda: next(scans)), \
+                patch.object(bridge.serial, "Serial") as serial_port, redirect_stdout(output):
+            serial_port.return_value.__enter__.return_value = device
+            bridge.main(PollLimit())
+        self.assertEqual(output.getvalue().count("No card detected. Waiting to plug in..."), 1)
+        self.assertIn("Card connected on COM7", output.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

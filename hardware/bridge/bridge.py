@@ -4,13 +4,15 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from threading import Event
 
 import serial
+from serial.tools import list_ports
 
-PORT = os.getenv("SERIAL_PORT", "COM3")
-BAUD = int(os.getenv("SERIAL_BAUD", "115200"))
-API_URL = os.getenv("QUEUEBREW_API_URL", "http://127.0.0.1:8080").rstrip("/")
-API_KEY = os.getenv("SENSOR_API_KEY", "queuebrew-local-sensor")
+PORT = os.getenv("SERIAL_PORT", "").strip()
+BAUD = int(os.getenv("SERIAL_BAUD") or "115200")
+API_URL = (os.getenv("QUEUEBREW_API_URL") or "http://127.0.0.1:8080").rstrip("/")
+API_KEY = os.getenv("SENSOR_API_KEY") or "queuebrew-local-sensor"
 
 
 def send_event(event: dict) -> None:
@@ -37,12 +39,38 @@ def send_event(event: dict) -> None:
             raise RuntimeError(f"API returned {response.status}")
 
 
-def main() -> None:
-    print(f"QueueBrew sensor bridge: {PORT} -> {API_URL}")
-    while True:
+def choose_port(ports) -> tuple[str | None, str]:
+    if PORT:
+        selected = next((port.device for port in ports if port.device.lower() == PORT.lower()), None)
+        return selected, "No card detected. Waiting to plug in..."
+    candidates = [port.device for port in ports if port.vid in (0x2341, 0x2A03, 0x1A86, 0x0403)]
+    if len(candidates) == 1:
+        return candidates[0], ""
+    if len(candidates) > 1:
+        return None, "Multiple possible cards detected. Set SERIAL_PORT to select the Nano."
+    return None, "No card detected. Waiting to plug in..."
+
+
+def main(stop: Event | None = None) -> None:
+    stop = stop or Event()
+    last_message = None
+
+    def announce(message: str) -> None:
+        nonlocal last_message
+        if message != last_message:
+            print(message, flush=True)
+            last_message = message
+
+    while not stop.is_set():
+        port, message = choose_port(list_ports.comports())
+        if port is None:
+            announce(message)
+            stop.wait(1)
+            continue
         try:
-            with serial.Serial(PORT, BAUD, timeout=2) as device:
-                while True:
+            with serial.Serial(port, BAUD, timeout=2) as device:
+                announce(f"Card connected on {port}. Sensor bridge -> {API_URL}")
+                while not stop.is_set():
                     raw = device.readline().decode("utf-8", errors="replace").strip()
                     if not raw:
                         continue
@@ -60,10 +88,16 @@ def main() -> None:
                                 time.sleep(0.5 * (attempt + 1))
                     except (ValueError, json.JSONDecodeError, urllib.error.URLError, RuntimeError) as error:
                         print(f"Skipped event: {error}", flush=True)
-        except serial.SerialException as error:
-            print(f"Serial unavailable: {error}; retrying", flush=True)
-            time.sleep(3)
+        except serial.SerialException:
+            if any(item.device.lower() == port.lower() for item in list_ports.comports()):
+                announce(f"Card detected on {port}, but its port is unavailable. Close Serial Monitor or other bridges; waiting...")
+            else:
+                announce("No card detected. Waiting to plug in...")
+            stop.wait(1)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

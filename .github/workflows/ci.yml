@@ -113,6 +113,10 @@ jobs:
       - name: Import validation
         run: python -c "import app; print('All imports OK')"
 
+      - name: Serial bridge development reload
+        working-directory: .
+        run: python -m unittest discover -s hardware/bridge -p "test_*.py" -v
+
   # ── Security audit ───────────────────────────────────────────
   security:
     name: Security – dependency audit

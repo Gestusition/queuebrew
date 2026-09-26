@@ -1,0 +1,57 @@
+"""Restart the serial bridge when its Python source changes during development."""
+
+import subprocess
+import sys
+from pathlib import Path
+from threading import Event
+
+
+def source_versions(directory: Path) -> dict[Path, tuple[int, int]]:
+    versions = {}
+    for path in directory.rglob("*.py"):
+        if any(part in (".venv", "__pycache__") for part in path.relative_to(directory).parts):
+            continue
+        try:
+            details = path.stat()
+        except FileNotFoundError:
+            continue
+        versions[path] = (details.st_mtime_ns, details.st_size)
+    return versions
+
+
+def stop_process(process: subprocess.Popen) -> None:
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
+def watch_bridge(entrypoint: Path, stop: Event | None = None) -> None:
+    stop = stop or Event()
+    versions = source_versions(entrypoint.parent)
+    process = subprocess.Popen([sys.executable, "-u", str(entrypoint)])
+    try:
+        while not stop.wait(0.25):
+            updated = source_versions(entrypoint.parent)
+            if updated == versions:
+                continue
+            # Let an editor finish an atomic save before reopening the serial port.
+            if stop.wait(0.15):
+                break
+            versions = source_versions(entrypoint.parent)
+            stop_process(process)
+            print("Bridge source changed; restarting.", flush=True)
+            process = subprocess.Popen([sys.executable, "-u", str(entrypoint)])
+    finally:
+        stop_process(process)
+
+
+if __name__ == "__main__":
+    try:
+        watch_bridge(Path(__file__).with_name("bridge.py"))
+    except KeyboardInterrupt:
+        pass

@@ -1,0 +1,42 @@
+services:
+  api:
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./services/backend
+          target: /app
+          initial_sync: true
+          ignore:
+            - requirements.txt
+            - Dockerfile
+            - .venv/
+            - .env
+            - .env.*
+        - action: rebuild
+          path: ./services/backend/requirements.txt
+        - action: rebuild
+          path: ./services/backend/Dockerfile
+
+  web:
+    develop:
+      watch:
+        - action: sync
+          path: ./apps/web
+          target: /app
+          initial_sync: true
+          ignore:
+            - package.json
+            - bun.lock
+            - Dockerfile
+            - next.config.ts
+            - .env
+            - .env.*
+        - action: sync+restart
+          path: ./apps/web/next.config.ts
+          target: /app/next.config.ts
+        - action: rebuild
+          path: ./apps/web/package.json
+        - action: rebuild
+          path: ./apps/web/bun.lock
+        - action: rebuild
+          path: ./apps/web/Dockerfile

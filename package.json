@@ -3,11 +3,12 @@
   "private": true,
   "packageManager": "bun@1.4.2",
   "scripts": {
-    "dev": "docker compose up --build --force-recreate --remove-orphans",
-    "dev:down": "docker compose down --remove-orphans",
+    "dev": "docker compose -f compose.yaml -f compose.dev.yaml up --build --watch --force-recreate --remove-orphans",
+    "dev:down": "docker compose -f compose.yaml -f compose.dev.yaml down --remove-orphans",
     "start:prod": "docker compose --env-file .env.production -f compose.yaml -f compose.production.yaml up --build --force-recreate --remove-orphans",
     "stop:prod": "docker compose --env-file .env.production -f compose.yaml -f compose.production.yaml down --remove-orphans",
     "sensor:bridge": "python hardware/bridge/bridge.py",
+    "sensor:bridge:dev": "python hardware/bridge/dev.py",
     "vapid:generate": "docker compose build api && docker compose run --no-deps --rm api python vapid_keys.py"
   }
 }

@@ -15,11 +15,13 @@ QueueBrew collects cafeteria arrivals and service measurements, displays the liv
 
 ## Run locally
 
-Install Bun 1.4.2 and Docker Desktop. Start Docker Desktop, then run from the repository root:
+Install Bun 1.4.2 and Docker Desktop with Docker Compose 2.23 or later. Start Docker Desktop, then run from the repository root:
 
 ```bash
 bun run dev
 ```
+
+Keep this command running while developing. Compose Watch syncs web edits into the container so Next.js can update the open page, restarts the API after backend edits, and rebuilds containers after dependency changes. When upgrading from the previous development command, run `bun run dev:down` and start `bun run dev` once to activate Watch. The development override is not used by `bun run start:prod`.
 
 This starts the Next.js app and one FastAPI backend on port 8080. FastAPI creates and migrates the single SQLite file at `data/queuebrew.sqlite3`. Open [http://localhost:3000](http://localhost:3000). A new database starts empty; existing data stays in the SQLite file between restarts. To present sample data, open **Settings → Enable demo mode**. Sample data is generated in the browser and never written to SQLite or sent to the model.
 
@@ -71,6 +73,8 @@ $env:SERIAL_PORT = "COM3"
 $env:SENSOR_API_KEY = "queuebrew-local-sensor"
 bun run sensor:bridge
 ```
+
+For bridge development, use `bun run sensor:bridge:dev` instead. It automatically restarts the serial bridge after Python source edits and closes the previous serial connection. Reopening a Nano's serial port may reset the board. Arduino `.ino` changes require compiling and uploading firmware to the connected board; web/API reload does not flash hardware. Verify directional counts again after an upload or serial reconnect. The reload supervisor can be checked without hardware with `python -m unittest discover -s hardware/bridge -p "test_*.py" -v`.
 
 For a deployed API, also set `QUEUEBREW_API_URL` to its HTTPS address and use the matching production sensor key. The bridge retries each event with the same id so an interrupted response does not count the crossing twice.
 

@@ -17,3 +17,7 @@ data-production/
 *.sqlite3-wal
 apps/web/test-results/
 apps/web/playwright-report/
+apps/web/next-env.d.ts
+apps/web/AGENTS.md
+apps/web/CLAUDE.md
+apps/web/playwright.preserve-*.config.ts

@@ -1,7 +1,7 @@
 import csv
 import io
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from threading import Lock
 from zoneinfo import ZoneInfo
 
@@ -22,7 +22,7 @@ cached_plan = None
 
 
 def parse_time(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+    return datetime.fromisoformat(value).astimezone(UTC)
 
 
 def model_features(occupancy: int, hour: int, day_of_week: int, menu_category: str):
@@ -94,7 +94,7 @@ def retrain() -> None:
 
 
 def capacity_plan() -> dict:
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    cutoff = (datetime.now(UTC) - timedelta(days=30)).isoformat(timespec="microseconds").replace("+00:00", "Z")
     with connection() as db:
         arrivals = db.execute(
             """SELECT recorded_at, arrivals FROM observations

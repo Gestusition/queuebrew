@@ -12,7 +12,6 @@ from serial.tools import list_ports
 PORT = os.getenv("SERIAL_PORT", "").strip()
 BAUD = int(os.getenv("SERIAL_BAUD") or "115200")
 API_URL = (os.getenv("QUEUEBREW_API_URL") or "http://127.0.0.1:8080").rstrip("/")
-API_KEY = os.getenv("SENSOR_API_KEY") or "queuebrew-local-sensor"
 
 
 def send_event(event: dict) -> None:
@@ -29,7 +28,6 @@ def send_event(event: dict) -> None:
         f"{API_URL}/api/observations",
         data=json.dumps(event).encode("utf-8"),
         headers={
-            "Authorization": f"Bearer {API_KEY}",
             "Content-Type": "application/json",
         },
         method="POST",

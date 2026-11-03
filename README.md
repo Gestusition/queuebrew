@@ -46,7 +46,7 @@ The same command also starts the USB sensor bridge on the host and reloads it af
 
 This starts the Next.js app and one FastAPI backend on port 8080. FastAPI creates and migrates the single SQLite file at `data/queuebrew.sqlite3`. Open [http://localhost:3000](http://localhost:3000). A new database starts empty; existing data stays in the SQLite file between restarts. To present sample data, open **Settings → Enable demo mode**. Sample data is generated in the browser and never written to SQLite or sent to the model.
 
-The student ticket app is at [http://localhost:3000/ticket](http://localhost:3000/ticket). The staff console is at [http://localhost:3000/staff](http://localhost:3000/staff). Local development keys are `queuebrew-local-sensor` and `queuebrew-local-staff`; production refuses those values.
+The student ticket app is at [http://localhost:3000/ticket](http://localhost:3000/ticket). The staff console is at [http://localhost:3000/staff](http://localhost:3000/staff) and loads the active queue automatically. Staff actions and sensor ingestion do not require API keys.
 
 ## Configuration
 
@@ -57,15 +57,14 @@ Default development settings work without an `.env` file. For custom Compose set
 | `NEXT_PUBLIC_API_URL` | API origin used directly by the browser; defaults to `http://localhost:8080`. Embedded at build time in the production web app, so changing it requires a rebuild. |
 | `FRONTEND_ORIGIN` | Allowed browser origin for API CORS; defaults to `http://localhost:3000`. Include the scheme and port where applicable. |
 | `SQLITE_DATA_DIR` | Host directory mounted at `/data` by Compose; defaults to `./data`, or `./data-production` in the production example. |
-| `SENSOR_API_KEY`, `STAFF_API_KEY` | Separate bearer credentials for sensor ingestion and staff actions. Compose supplies local development defaults. |
 | `PUSHOVER_APP_TOKEN`, `PUSHOVER_USER_KEY` | Occupancy alert credentials. Empty values disable this sender in development. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web Push sender keys and contact. Use a real email address or HTTPS contact URL for production. |
 | `SERIAL_PORT`, `SERIAL_BAUD` | Host bridge port selection and baud rate; automatic selection and `115200` by default. |
 | `QUEUEBREW_API_URL` | API origin used by the host bridge; defaults to `http://127.0.0.1:8080`. This is separate from the browser API origin. |
 
-The Python bridge reads process environment variables and does **not** load `.env` or `.env.production`. Export bridge settings in the shell before starting it or `bun run dev`, especially when overriding `SENSOR_API_KEY`. Compose reads its environment file independently. `SQLITE_PATH` is the backend's database-file setting; Compose already sets it to `/data/queuebrew.sqlite3`.
+The Python bridge reads process environment variables and does **not** load `.env` or `.env.production`. Export bridge settings in the shell before starting it or `bun run dev`. Compose reads its environment file independently. `SQLITE_PATH` is the backend's database-file setting; Compose already sets it to `/data/queuebrew.sqlite3`.
 
-Keep staff and sensor credentials out of `NEXT_PUBLIC_*` variables: those variables are exposed to the browser. Enter the staff key on the staff console when prompted.
+Staff and sensor endpoints are public to anyone who can reach the API. Add authentication and authorization before exposing this project in production. Keep notification secrets out of `NEXT_PUBLIC_*` variables: those variables are exposed to the browser.
 
 ## Ticket behavior
 
@@ -73,7 +72,7 @@ The browser displays one active ticket at a time. While a ticket is **waiting**,
 
 ## Production run
 
-Copy `.env.production.example` to `.env.production`. Set separate random sensor and staff keys of at least 32 characters, Pushover credentials, and VAPID keys. Set `NEXT_PUBLIC_API_URL` to the public HTTPS origin of the FastAPI service and `FRONTEND_ORIGIN` to the public HTTPS origin of the web app. Generate the VAPID pair with:
+Copy `.env.production.example` to `.env.production`. Set Pushover credentials and VAPID keys. Staff and sensor authentication must be added before public deployment; the production Compose override does not provide it. Set `NEXT_PUBLIC_API_URL` to the public HTTPS origin of the FastAPI service and `FRONTEND_ORIGIN` to the public HTTPS origin of the web app. Generate the VAPID pair with:
 
 ```bash
 bun run vapid:generate
@@ -94,7 +93,7 @@ Stop production with `bun run stop:prod`. Database migrations run automatically 
 ## Live data flow
 
 1. Two HC-SR04 sensors detect order through a doorway. The Arduino Nano sketch sends debounced directional events over USB serial.
-2. The Python bridge adds an event id and posts each event directly to FastAPI's `POST /api/observations`. FastAPI requires a sensor key and deduplicates retries.
+2. The Python bridge adds an event id and posts each event directly to FastAPI's `POST /api/observations` without an API key. FastAPI validates the input and deduplicates retries.
 3. Students take a ticket, choose a menu category, view their place in line, and can opt in to a turn notification. Staff call and complete tickets in the staff console.
 4. Ticket timestamps provide actual waiting and service durations. The serial sensor stream supplies measured arrival and departure rates.
 5. FastAPI retrains every minute on non-demo measurements. It reports held-out MAE after enough measured waits arrive; M/M/c can provide a wait estimate once arrival and service rates exist.
@@ -112,19 +111,19 @@ Open [Swagger UI](http://localhost:8080/docs) or [OpenAPI JSON](http://localhost
 | `GET /api/predict` | Wait prediction for `occupancy`, `hour`, optional `dayOfWeek` and `menuCategory` | Public |
 | `GET /api/plan` | Hourly staffing and shift recommendations | Public |
 | `GET /api/arena.csv` | Measured inputs and simulation comparison export | Public |
-| `POST /api/observations` | Sensor observations with deduplicated event IDs | Sensor bearer key |
+| `POST /api/observations` | Sensor observations with deduplicated event IDs | Public |
 | `POST /api/tickets` | Create a ticket; menu category may be empty, `standard`, or `special` | Public |
 | `GET /api/tickets/{ticket_id}` | Read a ticket and its waiting position | Ticket ID |
 | `POST /api/tickets/{ticket_id}/cancel` | Cancel a waiting ticket | Ticket ID |
-| `GET /api/tickets/queue` | List up to 50 active tickets | Staff bearer key |
-| `POST /api/tickets/next` | Call the oldest waiting ticket | Staff bearer key |
-| `POST /api/tickets/{ticket_id}/complete` | Complete a called ticket | Staff bearer key |
+| `GET /api/tickets/queue` | List up to 50 active tickets | Public |
+| `POST /api/tickets/next` | Call the oldest waiting ticket | Public |
+| `POST /api/tickets/{ticket_id}/complete` | Complete a called ticket | Ticket ID |
 | `GET /api/push/config` | Web Push availability and public key | Public |
 | `POST /api/tickets/{ticket_id}/subscription` | Subscribe a ticket to turn notifications | Ticket ID |
 
-Protected routes use `Authorization: Bearer <key>`. Ticket IDs grant access to ticket-specific public operations; they are not user authentication. Treat ticket links and stored push subscriptions as sensitive data. CORS controls browser access, but does not authenticate callers.
+No API route requires a staff or sensor key. Ticket IDs grant access to ticket-specific public operations; they are not user authentication. Treat ticket links and stored push subscriptions as sensitive data. CORS controls browser access, but does not authenticate callers.
 
-For `/api/` errors, responses are plain text rather than the usual FastAPI JSON error object. Invalid request bodies return `400`, invalid keys return `401`, conflicting ticket transitions return `409`, and prediction without sufficient data returns `503`. `/api/health` reporting `ok` does not mean the model is ready or notifications were delivered.
+For `/api/` errors, responses are plain text rather than the usual FastAPI JSON error object. Invalid request bodies return `400`, conflicting ticket transitions return `409`, and prediction without sufficient data returns `503`. `/api/health` reporting `ok` does not mean the model is ready or notifications were delivered.
 
 ## Model assumptions and limits
 
@@ -148,15 +147,16 @@ Power the HC-SR04 sensors from 5V and connect their grounds to the Nano ground. 
 ```powershell
 python -m pip install -r hardware/bridge/requirements.txt
 $env:SERIAL_PORT = "COM3"
-$env:SENSOR_API_KEY = "queuebrew-local-sensor"
 bun run sensor:bridge
 ```
 
 For standalone bridge development, use `bun run sensor:bridge:dev` instead of starting a second bridge alongside `bun run dev`. It automatically restarts the serial bridge after Python source edits and closes the previous serial connection. Reopening a Nano's serial port may reset the board. Arduino `.ino` changes require compiling and uploading firmware to the connected board; web/API reload does not flash hardware. Verify directional counts again after an upload or serial reconnect. The reload supervisor can be checked without hardware with `python -m unittest discover -s hardware/bridge -p "test_*.py" -v`.
 
-For a deployed API, also set `QUEUEBREW_API_URL` to its HTTPS address and use the matching production sensor key. The bridge retries each event with the same id so an interrupted response does not count the crossing twice.
+For an API on another host, set `QUEUEBREW_API_URL` to its reachable address. The bridge retries each event with the same id so an interrupted response does not count the crossing twice. Public production deployment needs an authentication design for both the bridge and staff console.
 
 Upload the sketch with the Arduino IDE using the board and serial port matching your Nano. Firmware defaults are a 60 cm detection threshold, a 75 cm release threshold, a 1,500 ms sequence timeout, a 500 ms debounce interval, and a 70 ms sample interval, with a 25 ms gap between sensor triggers. A→B counts an arrival; B→A counts a departure. Both sensors must clear before another crossing is counted. Tune these constants in the sketch for the actual doorway and verify both directions, pauses, and closely spaced people on hardware.
+
+During the initial breadboard test with hand-triggered sensor sequences on 2026-10-21, the user reported that both `+1` entry and `-1` exit counting worked. This records a successful basic direction/count check. Calibration at the installed doorway and accuracy with real people, pauses, and closely spaced crossings still require validation.
 
 The bridge retries an event up to five times and then logs a skipped event; it has no durable offline event queue. API deduplication prevents accepted retries from double-counting, but does not recover events lost during a prolonged outage. Physical calibration and recovery after missed counts remain deployment responsibilities.
 
@@ -164,7 +164,7 @@ The bridge retries an event up to five times and then logs a skipped event; it h
 
 | Requirement | Implementation | Remaining validation |
 | --- | --- | --- |
-| Real arrival and service data | Arduino/HC-SR04 directional counter, authenticated serial bridge, service times from completed tickets | Physical calibration and measured counts in the cafeteria |
+| Real arrival and service data | Arduino/HC-SR04 directional counter, serial bridge, service times from completed tickets | Physical calibration and measured counts in the cafeteria |
 | Queue model and Arena simulation | M/M/c calculation and discrete-event simulation; `/api/arena.csv` exports measured hourly inputs and results | An actual Arena run against measured data |
 | Wait prediction and staff planning | Day, hour, queue size, and menu-category features; scheduled linear / gradient-boosted model; M/M/c fallback; grouped shift blocks | Accuracy with real cafeteria data |
 | Live ticketing app | Student tickets, staff call/complete/cancel actions, and five-second queue polling | Acceptance on intended devices; automated coverage is described below |
@@ -175,7 +175,7 @@ The application uses **SQLite**, matching the instructor's table. The browser an
 
 ## Automated end-to-end checks
 
-The browser suite starts a real FastAPI server and Next.js app, then uses a fresh temporary SQLite database for each run. It covers initial responses from every backend route, two student browsers (including a mobile viewport), ticket order and persistence, invalid staff credentials, staff call and completion, cancellation, sensor authentication and input validation, duplicate event retries, and live occupancy updates. It also checks phone-width horizontal overflow and runs automated WCAG A/AA checks on the ticket and staff pages. Failure screenshots and traces aid visual review; there is no pixel-by-pixel visual regression baseline. It uses test-only keys and disables external notification senders.
+The browser suite starts a real FastAPI server and Next.js app, then uses a fresh temporary SQLite database for each run. It covers initial responses from every backend route, two student browsers (including a mobile viewport), ticket order and persistence, staff call and completion without a key, cancellation, sensor input validation without a key, duplicate event retries, and live occupancy updates. It also checks phone-width horizontal overflow and runs automated WCAG A/AA checks on the ticket and staff pages. Failure screenshots and traces aid visual review; there is no pixel-by-pixel visual regression baseline. It disables external notification senders.
 
 Install the backend and web dependencies and Chromium, then run from `apps/web`:
 
@@ -201,11 +201,10 @@ When adding or changing a backend route, add a behavior assertion to `apps/web/e
 | Development exits with a missing bridge dependency | Install `hardware/bridge/requirements.txt` using the same Python interpreter that runs `bun run dev`. |
 | Docker startup fails or a port is already allocated | Start Docker Desktop and check for other services on ports 3000/8080. Use `bun run dev:down` to stop this project's development containers. |
 | Browser cannot reach the API or reports CORS errors | Check `NEXT_PUBLIC_API_URL` and `FRONTEND_ORIGIN`. `localhost` means the browser's own device; another device needs a reachable API origin and suitable ingress. |
-| Staff actions or sensor events return `401` | Use the matching staff/sensor key. Export the sensor key for the host bridge as well as configuring it in Compose. |
 | No card is detected, or the serial port is unavailable | Set `SERIAL_PORT`, check the USB cable/driver, and close Serial Monitor or another bridge holding the port. |
 | Predictions or staffing are unavailable | Collect arrival observations and measured service/wait durations; allow the retraining interval to elapse. Demo mode does not train the model. |
 | Turn notifications are unavailable or absent | Check VAPID configuration, browser permission, and the ticket subscription. Production needs HTTPS; configured credentials do not prove delivery. |
-| Production refuses to start | Replace every required placeholder in `.env.production`, use different keys of at least 32 characters, and supply a real VAPID contact and HTTPS frontend origin. |
+| Production refuses to start | Replace every required notification placeholder in `.env.production`, and supply a real VAPID contact and HTTPS frontend origin. |
 
 Inspect container output with `docker compose -f compose.yaml -f compose.dev.yaml logs --tail 100 api web`. For production, use `docker compose --env-file .env.production -f compose.yaml -f compose.production.yaml logs --tail 100 api web`. Host bridge messages appear in the terminal running the development launcher or standalone bridge. Redact credentials and ticket identifiers before sharing logs.
 

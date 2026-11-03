@@ -4,8 +4,6 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-development}
       SQLITE_PATH: /data/queuebrew.sqlite3
-      SENSOR_API_KEY: ${SENSOR_API_KEY:-queuebrew-local-sensor}
-      STAFF_API_KEY: ${STAFF_API_KEY:-queuebrew-local-staff}
       PUSHOVER_APP_TOKEN: ${PUSHOVER_APP_TOKEN:-}
       PUSHOVER_USER_KEY: ${PUSHOVER_USER_KEY:-}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}

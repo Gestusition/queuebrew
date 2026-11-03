@@ -35,8 +35,6 @@ export default defineConfig({
       env: {
         APP_ENV: "development",
         SQLITE_PATH: join(dataDirectory, "queuebrew.sqlite3"),
-        SENSOR_API_KEY: "e2e-sensor-key",
-        STAFF_API_KEY: "e2e-staff-key",
         FRONTEND_ORIGIN: webURL,
         PUSHOVER_APP_TOKEN: "",
         PUSHOVER_USER_KEY: "",

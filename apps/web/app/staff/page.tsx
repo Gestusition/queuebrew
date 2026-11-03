@@ -9,20 +9,17 @@ import styles from "./staff.module.css";
 type Ticket = { id: string; number: number; status: "waiting" | "called" };
 
 export default function StaffPage() {
-  const [key, setKey] = useState("");
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
 
   const loadQueue = useCallback(async () => {
-    if (!key) return;
     try {
       const response = await fetch(apiUrl("/api/tickets/queue"), {
-        headers: { Authorization: `Bearer ${key}` },
         cache: "no-store",
       });
-      if (!response.ok) throw new Error(response.status === 401 ? "Staff key is incorrect." : "Queue unavailable.");
+      if (!response.ok) throw new Error("Queue unavailable.");
       const result = await response.json();
       setTickets(result.tickets);
       setConnected(true);
@@ -31,13 +28,13 @@ export default function StaffPage() {
       setConnected(false);
       setMessage(error instanceof Error ? error.message : "Queue unavailable.");
     }
-  }, [key]);
+  }, []);
 
   useEffect(() => {
-    if (!connected) return;
+    void loadQueue();
     const timer = window.setInterval(() => void loadQueue(), 5000);
     return () => window.clearInterval(timer);
-  }, [connected, loadQueue]);
+  }, [loadQueue]);
 
   async function act(path: string) {
     setBusy(true);
@@ -45,7 +42,6 @@ export default function StaffPage() {
     try {
       const response = await fetch(apiUrl(path), {
         method: "POST",
-        headers: { Authorization: `Bearer ${key}` },
       });
       if (!response.ok) throw new Error(response.status === 404 ? "No waiting tickets." : "Action could not be completed.");
       await loadQueue();
@@ -72,12 +68,6 @@ export default function StaffPage() {
       <main className={styles.main}>
         <h1>Staff console</h1>
         <p className={styles.subtitle}>Call the next ticket and record completed service.</p>
-        <form className={styles.keyForm} onSubmit={(event) => { event.preventDefault(); void loadQueue(); }}>
-          <label htmlFor="staff-key">Staff API key</label>
-          <div><input id="staff-key" type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} required />
-            <button type="submit">Connect</button></div>
-          <span>The key stays in this page's memory and is cleared when the page closes.</span>
-        </form>
         {message && <p className={styles.message} role="status">{message}</p>}
         {connected && (
           <section className={styles.panel}>

@@ -1,7 +1,7 @@
 import os
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 DATABASE_PATH = Path(os.getenv("SQLITE_PATH", "/data/queuebrew.sqlite3"))
@@ -9,18 +9,13 @@ MIGRATIONS_PATH = Path(__file__).parent / "migrations"
 
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def as_utc(value: str | None) -> str | None:
     if value is None:
         return None
-    return (
-        datetime.fromisoformat(value.replace("Z", "+00:00"))
-        .astimezone(timezone.utc)
-        .isoformat(timespec="microseconds")
-        .replace("+00:00", "Z")
-    )
+    return datetime.fromisoformat(value).astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def open_connection() -> sqlite3.Connection:

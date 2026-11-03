@@ -1,5 +1,6 @@
 import io
 import importlib
+import json
 import os
 import unittest
 from contextlib import redirect_stdout
@@ -26,13 +27,24 @@ class PollLimit:
 class BridgeConnectionTest(unittest.TestCase):
     def test_blank_local_settings_use_the_same_defaults_as_compose(self):
         try:
-            with patch.dict(os.environ, {"SENSOR_API_KEY": "", "SERIAL_BAUD": "", "QUEUEBREW_API_URL": ""}):
+            with patch.dict(os.environ, {"SERIAL_BAUD": "", "QUEUEBREW_API_URL": ""}):
                 importlib.reload(bridge)
-                self.assertEqual(bridge.API_KEY, "queuebrew-local-sensor")
                 self.assertEqual(bridge.API_URL, "http://127.0.0.1:8080")
                 self.assertEqual(bridge.BAUD, 115200)
         finally:
             importlib.reload(bridge)
+
+    def test_send_event_posts_without_an_api_key(self):
+        event = {"arrivals": 1, "departures": 0, "eventId": "crossing-1"}
+        with patch.object(bridge.urllib.request, "urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value.status = 201
+            bridge.send_event(event)
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, f"{bridge.API_URL}/api/observations")
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(request.get_header("Content-type"), "application/json")
+        self.assertIsNone(request.get_header("Authorization"))
+        self.assertEqual(json.loads(request.data), event)
 
     def test_no_card_waits_without_repeated_errors(self):
         output = io.StringIO()

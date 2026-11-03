@@ -46,7 +46,7 @@ app.add_middleware(
     allow_origins=[FRONTEND_ORIGIN] + (["http://127.0.0.1:3000"] if FRONTEND_ORIGIN == "http://localhost:3000" else []),
     allow_credentials=False,
     allow_methods=["GET", "POST"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Content-Type"],
 )
 app.include_router(observations_router)
 app.include_router(tickets_router)

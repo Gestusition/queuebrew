@@ -1,11 +1,11 @@
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from config import PUSHOVER_APP_TOKEN, PUSHOVER_USER_KEY, require_key
+from config import PUSHOVER_APP_TOKEN, PUSHOVER_USER_KEY
 from database import as_utc, connection, utc_now
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 from fastapi.responses import JSONResponse
 from model import prediction
 from notifications import send_pushover
@@ -13,10 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 router = APIRouter()
 LOCAL_TIME = ZoneInfo("Europe/Istanbul")
-
-
-def sensor_guard(request: Request) -> None:
-    require_key(request, "sensor")
 
 
 class ObservationInput(BaseModel):
@@ -68,10 +64,10 @@ def dashboard():
         if latest:
             now = datetime.now(LOCAL_TIME)
             start_local = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            start_utc = start_local.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+            start_utc = start_local.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
             end_utc = (
                 (start_local + timedelta(days=1))
-                .astimezone(timezone.utc)
+                .astimezone(UTC)
                 .isoformat(timespec="microseconds")
                 .replace("+00:00", "Z")
             )
@@ -84,18 +80,12 @@ def dashboard():
             result["todayArrivals"] = sum(int(row["arrivals"]) for row in today_rows)
             result["trend"] = [
                 {
-                    "label": datetime.fromisoformat(row["recorded_at"].replace("Z", "+00:00"))
-                    .astimezone(LOCAL_TIME)
-                    .strftime("%H:%M"),
+                    "label": datetime.fromisoformat(row["recorded_at"]).astimezone(LOCAL_TIME).strftime("%H:%M"),
                     "occupancy": int(row["occupancy"]),
                 }
                 for row in reversed(today_rows[:12])
             ]
-            cutoff = (
-                (datetime.now(timezone.utc) - timedelta(days=31))
-                .isoformat(timespec="microseconds")
-                .replace("+00:00", "Z")
-            )
+            cutoff = (datetime.now(UTC) - timedelta(days=31)).isoformat(timespec="microseconds").replace("+00:00", "Z")
             heat_rows = db.execute(
                 """SELECT recorded_at, occupancy FROM observations
                    WHERE source <> 'demo' AND recorded_at >= ?""",
@@ -103,7 +93,7 @@ def dashboard():
             ).fetchall()
             buckets: dict[tuple[str, int], list[int]] = defaultdict(list)
             for row in heat_rows:
-                local = datetime.fromisoformat(row["recorded_at"].replace("Z", "+00:00")).astimezone(LOCAL_TIME)
+                local = datetime.fromisoformat(row["recorded_at"]).astimezone(LOCAL_TIME)
                 buckets[(local.date().isoformat(), local.hour)].append(int(row["occupancy"]))
             result["heatmap"] = [
                 {
@@ -118,7 +108,7 @@ def dashboard():
     return result
 
 
-@router.post("/api/observations", dependencies=[Depends(sensor_guard)])
+@router.post("/api/observations")
 def add_observation(payload: ObservationInput, background_tasks: BackgroundTasks):
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")

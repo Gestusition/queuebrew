@@ -6,7 +6,7 @@
 - Keep changes focused on the request. Do not add unrelated features or claim that hardware, notifications, or deployment have been verified without evidence.
 - Check the working tree before editing. Preserve existing changes, and do not commit, push, merge, or create a pull request unless requested.
 - Use short, descriptive branch names without `codex` in the name.
-- Do not run checks listed in this file unless the user explicitly requests them. Record what was and was not run.
+- Run checks relevant to the requested change. Record what was and was not run.
 
 ## Project overview
 
@@ -41,11 +41,11 @@ QueueBrew is a cafeteria queue and staffing project. Two HC-SR04 sensors and an 
 - Use Bun 1.4.2, Python 3.12 or later, and Docker Compose 2.23 or later. Install the host bridge dependency with `python -m pip install -r hardware/bridge/requirements.txt` before starting development. No root `bun install` is required; Docker installs web and API dependencies.
 - Run root scripts from the repository root. `bun run dev` invokes `scripts/develop.py`, starts the web app at `http://localhost:3000` and the API at `http://localhost:8080` with Compose Watch, and starts the USB bridge on the host. Keep the launcher running; Ctrl+C closes the bridge and containers. `bun run dev:down` stops development containers without deleting the bind-mounted SQLite data.
 - Compose Watch syncs web edits, syncs and restarts the API after backend edits, and rebuilds after dependency or Dockerfile changes. It also restarts the web service after `next.config.ts` changes. Bridge Python edits restart the host bridge; firmware edits still require a separate compile and upload.
-- The student app is at `/ticket`; the staff console is at `/staff`. The browser polls for queue updates every five seconds.
+- The student app is at `/ticket`; the staff console is at `/staff` and loads the queue automatically without a login. The browser polls for queue updates every five seconds.
 - `bun run sensor:bridge` starts a standalone serial bridge; `bun run sensor:bridge:dev` adds Python source reload. Do not start a second bridge alongside `bun run dev` or another process using the same serial port. Without a card, the bridge waits for a connection; it selects a single recognized USB port automatically. Set `SERIAL_PORT` for an unrecognized port or multiple candidates. The bridge sends events to `POST /api/observations`.
-- The host bridge reads process environment variables, not Compose `.env` files. Export `SENSOR_API_KEY`, `QUEUEBREW_API_URL`, `SERIAL_PORT`, and `SERIAL_BAUD` as needed. A custom Compose sensor key must also match the host bridge key.
+- The host bridge reads process environment variables, not Compose `.env` files. Export `QUEUEBREW_API_URL`, `SERIAL_PORT`, and `SERIAL_BAUD` as needed. Staff actions and sensor ingestion do not require API keys.
 - Read `README.md`, `.env.example`, and `.env.production.example` before changing runtime configuration. Never commit populated `.env` files, API keys, VAPID private keys, or SQLite data files.
-- `bun run start:prod` uses `.env.production`, `compose.yaml`, and `compose.production.yaml`; `bun run stop:prod` stops the separate `queuebrew-prod` project. Production requires distinct sensor/staff secrets of at least 32 characters, Pushover and VAPID settings, and an HTTPS frontend origin. Preserve development `data/` and production `data-production/`, or their configured `SQLITE_DATA_DIR` equivalents.
+- `bun run start:prod` uses `.env.production`, `compose.yaml`, and `compose.production.yaml`; `bun run stop:prod` stops the separate `queuebrew-prod` project. Production configuration requires Pushover and VAPID settings and an HTTPS frontend origin. Staff and sensor authentication must be designed and added before public production deployment. Preserve development `data/` and production `data-production/`, or their configured `SQLITE_DATA_DIR` equivalents.
 - Compose binds both services to `127.0.0.1`; remote access needs suitable ingress. `NEXT_PUBLIC_API_URL` is embedded at production build time, so changing it requires a rebuild. Keep it aligned with the API origin and `FRONTEND_ORIGIN` CORS configuration.
 - CI validates and builds images with `push: false`; it neither publishes images nor deploys a running service. Inspect the actual workflow before describing CI behavior.
 
@@ -54,7 +54,7 @@ QueueBrew is a cafeteria queue and staffing project. Two HC-SR04 sensors and an 
 - Keep the web app, API, serial bridge, and firmware responsibilities separate. The browser and bridge call the FastAPI service directly.
 - Keep ticket position, sensor occupancy, and model predictions distinct: ticket position comes from issued tickets; occupancy requires sensor observations; predictions may be unavailable until measurements exist.
 - Keep demo data in the browser. Do not write it to SQLite or use it for model training.
-- Validate sensor and ticket inputs at the API boundary. Preserve staff and sensor key checks, event deduplication, and the separation of development and production credentials.
+- Validate sensor and ticket inputs at the API boundary. Preserve event deduplication and ticket transition checks. Staff actions and sensor ingestion currently have no authentication; add it before public production deployment.
 - Treat database schema changes as migrations under `services/backend/migrations/`; preserve existing SQLite data. Avoid replacing live history with generated sample data.
 - For sensor changes, document thresholds, timing, pin assignments, and the physical calibration still required. Do not claim an Arduino sketch is hardware-verified from code inspection alone.
 - Preserve event IDs across bridge retries. The bridge has bounded retries and no durable offline queue; API deduplication does not recover skipped events. Serial reconnects may reset the board, so physical directional counts need rechecking after reconnects or uploads.
@@ -62,7 +62,7 @@ QueueBrew is a cafeteria queue and staffing project. Two HC-SR04 sensors and an 
 
 ## Verification reference
 
-Run local checks only when the user explicitly asks, and only those relevant to the requested change. Creating a PR or pushing to `main` triggers the configured GitHub Actions workflow; keep its observed results separate from local checks. `.github/workflows/ci.yml` runs on pushes and pull requests to `main` and includes:
+Run local checks relevant to the requested change. Creating a PR or pushing to `main` triggers the configured GitHub Actions workflow; keep its observed results separate from local checks. `.github/workflows/ci.yml` runs on pushes and pull requests to `main` and includes:
 
 | Area | Command or check |
 | --- | --- |
@@ -73,10 +73,10 @@ Run local checks only when the user explicitly asks, and only those relevant to 
 | Dependencies | Bun audit and `pip-audit` in CI; the Bun audit step is currently non-blocking |
 | Containers | CI builds the API and web Docker images without publishing them |
 
-The committed Playwright suite in `apps/web/e2e/queue.spec.ts` checks API initial-state contracts, dashboard navigation and demo isolation, ticket ordering and persistence, staff credentials and transitions, cancellation, sensor validation and deduplication, live occupancy, mobile overflow, and ticket/staff accessibility. Bridge unit tests cover connection handling and development reload. These checks do not establish physical sensor accuracy, real notification delivery, or Arena validation.
+The committed Playwright suite in `apps/web/e2e/queue.spec.ts` checks API initial-state contracts, dashboard navigation and demo isolation, ticket ordering and persistence, staff transitions without a key, cancellation, sensor validation and deduplication without a key, live occupancy, mobile overflow, and ticket/staff accessibility. Bridge unit tests cover requests without an API key, connection handling, and development reload. These checks do not establish physical sensor accuracy, real notification delivery, or Arena validation.
 
 - When changing backend routes, update behavior assertions and `coveredRoutes` in `apps/web/e2e/queue.spec.ts`; the inventory is compared with FastAPI's OpenAPI schema. For new frontend pages, update `coveredPages` and add the corresponding browser journey.
-- Playwright starts its own FastAPI and Next.js processes on ports 18080 and 13000 with `reuseExistingServer: false`. It uses a temporary SQLite database, test-only keys, and disabled external notification senders. Never point tests at development or production history.
+- Playwright starts its own FastAPI and Next.js processes on ports 18080 and 13000 with `reuseExistingServer: false`. It uses a temporary SQLite database and disabled external notification senders. Never point tests at development or production history.
 - `apps/web/e2e/teardown.ts` removes the temporary test directory only when its parent is the system temporary directory and its name starts with `queuebrew-e2e-`. Preserve this guard when changing test setup or cleanup.
 - Failure traces and screenshots are uploaded from `apps/web/test-results/` by CI. They are diagnostic artifacts, not a visual regression baseline; local test output is ignored by Git.
 - For behavior changes, report the automated and manual flows actually checked, skipped checks, and any remaining device, sensor, notification, or Arena validation. Workflow configuration alone is not evidence of a passing run.

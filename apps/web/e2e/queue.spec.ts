@@ -4,8 +4,6 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 const apiURL = "http://127.0.0.1:18080";
-const sensorHeaders = { Authorization: "Bearer e2e-sensor-key" };
-const staffHeaders = { Authorization: "Bearer e2e-staff-key" };
 const coveredRoutes = [
   "GET /api/health",
   "GET /health",
@@ -20,6 +18,7 @@ const coveredRoutes = [
   "GET /api/push/config",
   "POST /api/tickets/{ticket_id}/subscription",
   "POST /api/tickets",
+  // Staff routes are public; their contracts and browser journey use no credentials.
   "GET /api/tickets/queue",
   "POST /api/tickets/next",
   "GET /api/tickets/{ticket_id}",
@@ -84,14 +83,13 @@ test.describe.serial("live cafeteria journey", () => {
     });
     expect(disabledSubscription.status()).toBe(503);
 
-    expect((await request.get(`${apiURL}/api/tickets/queue`)).status()).toBe(401);
-    const staffQueue = await request.get(`${apiURL}/api/tickets/queue`, { headers: staffHeaders });
+    const staffQueue = await request.get(`${apiURL}/api/tickets/queue`);
     expect(staffQueue.status()).toBe(200);
     expect(await staffQueue.json()).toEqual({ tickets: [] });
-    expect((await request.post(`${apiURL}/api/tickets/next`, { headers: staffHeaders })).status()).toBe(404);
+    expect((await request.post(`${apiURL}/api/tickets/next`)).status()).toBe(404);
     expect((await request.get(`${apiURL}/api/tickets/not-a-ticket`)).status()).toBe(404);
     expect((await request.post(`${apiURL}/api/tickets/not-a-ticket/cancel`)).status()).toBe(404);
-    expect((await request.post(`${apiURL}/api/tickets/not-a-ticket/complete`, { headers: staffHeaders })).status()).toBe(404);
+    expect((await request.post(`${apiURL}/api/tickets/not-a-ticket/complete`)).status()).toBe(404);
     expect((await request.post(`${apiURL}/api/tickets`, { data: { menuCategory: "invalid" } })).status()).toBe(400);
   });
 
@@ -141,7 +139,7 @@ test.describe.serial("live cafeteria journey", () => {
     }
   });
 
-  test("students join, staff call in order, and a student cancels on mobile", async ({ browser, request }) => {
+  test("students join, staff call without a key, and a student cancels on mobile", async ({ browser, request }) => {
     const first = await browser.newContext();
     const second = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const staff = await browser.newContext();
@@ -167,12 +165,12 @@ test.describe.serial("live cafeteria journey", () => {
       expect(secondTicket.number).toBe(firstTicket.number + 1);
 
       await staffPage.goto("/staff");
-      await staffPage.getByLabel("Staff API key").fill("wrong-key");
-      await staffPage.getByRole("button", { name: "Connect" }).click();
-      await expect(staffPage.getByRole("status")).toHaveText("Staff key is incorrect.");
-      expect((await request.post(`${apiURL}/api/tickets/next`)).status()).toBe(401);
-      await staffPage.getByLabel("Staff API key").fill("e2e-staff-key");
-      await staffPage.getByRole("button", { name: "Connect" }).click();
+      await expect(staffPage.getByRole("heading", { name: "Active tickets" })).toBeVisible();
+      await expect(staffPage.getByLabel("Staff API key")).toHaveCount(0);
+      await expect(staffPage.getByRole("button", { name: "Connect", exact: true })).toHaveCount(0);
+      await expect(staffPage.getByText(`#${firstTicket.number}`)).toBeVisible();
+      await expect(staffPage.getByText(`#${secondTicket.number}`)).toBeVisible();
+      await staffPage.reload();
       await expect(staffPage.getByRole("heading", { name: "Active tickets" })).toBeVisible();
       await expect(staffPage.getByText(`#${firstTicket.number}`)).toBeVisible();
       await expect(staffPage.getByText(`#${secondTicket.number}`)).toBeVisible();
@@ -188,7 +186,7 @@ test.describe.serial("live cafeteria journey", () => {
       await expect(firstPage.locator("[data-status='completed']")).toHaveText("Service complete", { timeout: 10_000 });
       const completed = await (await request.get(`${apiURL}/api/tickets/${firstID}`)).json();
       expect(completed.completedAt).toBeTruthy();
-      expect((await request.post(`${apiURL}/api/tickets/${firstID}/complete`, { headers: { Authorization: "Bearer e2e-staff-key" } })).status()).toBe(409);
+      expect((await request.post(`${apiURL}/api/tickets/${firstID}/complete`)).status()).toBe(409);
       await firstPage.reload();
       await expect(firstPage.locator("[data-status='completed']")).toBeVisible();
 
@@ -201,28 +199,24 @@ test.describe.serial("live cafeteria journey", () => {
     }
   });
 
-  test("sensor crossings require a key, survive retries, and update the live count", async ({ page, request }) => {
+  test("sensor crossings need no key, survive retries, and update the live count", async ({ page, request }) => {
     const eventId = crypto.randomUUID();
     const crossing = { arrivals: 2, departures: 0, eventId };
-    const unauthorized = await request.post(`${apiURL}/api/observations`, { data: crossing });
-    expect(unauthorized.status()).toBe(401);
     const invalid = await request.post(`${apiURL}/api/observations`, {
-      headers: sensorHeaders,
       data: { arrivals: -1 },
     });
     expect(invalid.status()).toBe(400);
 
-    const accepted = await request.post(`${apiURL}/api/observations`, { headers: sensorHeaders, data: crossing });
+    const accepted = await request.post(`${apiURL}/api/observations`, { data: crossing });
     expect(accepted.status()).toBe(201);
     expect((await accepted.json()).occupancy).toBe(2);
-    const retry = await request.post(`${apiURL}/api/observations`, { headers: sensorHeaders, data: crossing });
+    const retry = await request.post(`${apiURL}/api/observations`, { data: crossing });
     expect(retry.status()).toBe(200);
     expect(await retry.json()).toEqual({ duplicate: true });
 
     await page.goto("/ticket");
     await expect(page.getByText("2 people")).toBeVisible();
     const departure = await request.post(`${apiURL}/api/observations`, {
-      headers: sensorHeaders,
       data: { arrivals: 0, departures: 1, eventId: crypto.randomUUID() },
     });
     expect(departure.status()).toBe(201);
@@ -244,15 +238,13 @@ test.describe.serial("live cafeteria journey", () => {
       for (const route of ["/ticket", "/staff"]) {
         await page.goto(route);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-        for (const state of ["initial", "active"]) {
+        if (route === "/staff") {
+          await expect(page.getByRole("heading", { name: "Active tickets" })).toBeVisible();
+        }
+        for (const state of route === "/staff" ? ["active"] : ["initial", "active"]) {
           if (state === "active" && route === "/ticket") {
             await page.getByRole("button", { name: "Take a ticket" }).click();
             await expect(page.locator("[data-status='waiting']")).toHaveText("0 ahead of you");
-          }
-          if (state === "active" && route === "/staff") {
-            await page.getByLabel("Staff API key").fill("e2e-staff-key");
-            await page.getByRole("button", { name: "Connect" }).click();
-            await expect(page.getByRole("heading", { name: "Active tickets" })).toBeVisible();
           }
           const horizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
           expect(horizontalOverflow, `${route} ${state} should not scroll horizontally at 390px`).toBeLessThanOrEqual(1);
@@ -285,6 +277,7 @@ test.describe.serial("live cafeteria journey", () => {
       await page.screenshot({ path: testInfo.outputPath("ticket-desktop.png"), fullPage: true });
       await page.goto("/staff");
       await expect(page.getByRole("heading", { name: "Staff console" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Active tickets" })).toBeVisible();
       await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
       await page.screenshot({ path: testInfo.outputPath("staff-desktop.png"), fullPage: true });
     } finally {

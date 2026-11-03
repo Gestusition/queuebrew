@@ -3,9 +3,9 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from config import PUSHOVER_APP_TOKEN, PUSHOVER_USER_KEY, require_key
+from config import PUSHOVER_APP_TOKEN, PUSHOVER_USER_KEY
 from database import as_utc, connection, utc_now
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 from fastapi.responses import JSONResponse
 from model import prediction
 from notifications import send_pushover
@@ -13,10 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 router = APIRouter()
 LOCAL_TIME = ZoneInfo("Europe/Istanbul")
-
-
-def sensor_guard(request: Request) -> None:
-    require_key(request, "sensor")
 
 
 class ObservationInput(BaseModel):
@@ -118,7 +114,7 @@ def dashboard():
     return result
 
 
-@router.post("/api/observations", dependencies=[Depends(sensor_guard)])
+@router.post("/api/observations")
 def add_observation(payload: ObservationInput, background_tasks: BackgroundTasks):
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")

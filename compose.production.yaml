@@ -4,8 +4,6 @@ services:
   api:
     environment:
       APP_ENV: production
-      SENSOR_API_KEY: ${SENSOR_API_KEY:?Set SENSOR_API_KEY in .env.production}
-      STAFF_API_KEY: ${STAFF_API_KEY:?Set STAFF_API_KEY in .env.production}
       PUSHOVER_APP_TOKEN: ${PUSHOVER_APP_TOKEN:?Set PUSHOVER_APP_TOKEN in .env.production}
       PUSHOVER_USER_KEY: ${PUSHOVER_USER_KEY:?Set PUSHOVER_USER_KEY in .env.production}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:?Set VAPID_PUBLIC_KEY in .env.production}

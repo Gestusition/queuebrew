@@ -1,17 +1,13 @@
 from uuid import uuid4
 
-from config import checked_ticket_id, require_key
+from config import checked_ticket_id
 from database import as_utc, connection, utc_now
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Body, HTTPException
 from fastapi.responses import JSONResponse
 from notifications import notify_ticket_turn
 from pydantic import BaseModel, ConfigDict, field_validator
 
 router = APIRouter()
-
-
-def staff_guard(request: Request) -> None:
-    require_key(request, "staff")
 
 
 class TicketInput(BaseModel):
@@ -63,7 +59,7 @@ def create_ticket(payload: TicketInput | None = Body(default=None)):
     return JSONResponse(ticket_payload(row, waiting_ahead), status_code=201)
 
 
-@router.get("/api/tickets/queue", dependencies=[Depends(staff_guard)])
+@router.get("/api/tickets/queue")
 def list_tickets():
     with connection() as db:
         rows = db.execute(
@@ -74,7 +70,7 @@ def list_tickets():
     return {"tickets": [ticket_payload(row) for row in rows]}
 
 
-@router.post("/api/tickets/next", dependencies=[Depends(staff_guard)])
+@router.post("/api/tickets/next")
 def call_next(background_tasks: BackgroundTasks):
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -130,7 +126,7 @@ def cancel_ticket(ticket_id: str):
     return ticket_payload(row)
 
 
-@router.post("/api/tickets/{ticket_id}/complete", dependencies=[Depends(staff_guard)])
+@router.post("/api/tickets/{ticket_id}/complete")
 def complete_ticket(ticket_id: str):
     ticket_id = checked_ticket_id(ticket_id)
     with connection() as db:

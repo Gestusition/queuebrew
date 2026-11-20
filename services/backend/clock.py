@@ -2,15 +2,20 @@
 
 from datetime import UTC, datetime
 
-from config import DATA_MODE
+import datamode
+
+
+def real_now() -> datetime:
+    return datetime.now(UTC)
 
 
 def now() -> datetime:
-    if DATA_MODE == "simulation":
-        import simulation
+    """Simulated time while simulation mode is on, otherwise wall time."""
+    if datamode.is_simulation():
+        import simulation  # imported lazily to avoid an import cycle
 
         return simulation.now()
-    return datetime.now(UTC)
+    return real_now()
 
 
 def iso(value: datetime) -> str:

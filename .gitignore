@@ -21,4 +21,3 @@ apps/*/next-env.d.ts
 apps/*/AGENTS.md
 apps/*/CLAUDE.md
 tests/e2e/playwright.preserve-*.config.ts
-data-simulation/

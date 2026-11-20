@@ -1,12 +1,13 @@
 import asyncio
 from contextlib import asynccontextmanager
 
+import datamode
 import model
 import simulation
 from auth import require_admin, require_staff
 from auth import router as auth_router
 from cafeteria import Profile, get_profile, save_profile
-from config import DATA_MODE, FRONTEND_ORIGIN, RETRAIN_INTERVAL_SECONDS, validate_runtime_config
+from config import FRONTEND_ORIGIN, RETRAIN_INTERVAL_SECONDS, validate_runtime_config
 from database import initialize_database
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -33,9 +34,7 @@ async def lifespan(_: FastAPI):
     initialize_database()
     await asyncio.to_thread(model.retrain)
     await asyncio.to_thread(model.refresh_plan_cache)
-    tasks = [asyncio.create_task(periodic_retraining())]
-    if simulation.enabled():
-        tasks.append(asyncio.create_task(simulation.run_clock()))
+    tasks = [asyncio.create_task(periodic_retraining()), asyncio.create_task(simulation.run_clock())]
     try:
         yield
     finally:
@@ -107,7 +106,7 @@ def model_health():
 
 @app.get("/api/config")
 def cafeteria_config():
-    return {"profile": get_profile().model_dump(), "mode": DATA_MODE}
+    return {"profile": get_profile().model_dump(), "mode": datamode.current_mode()}
 
 
 @app.post("/api/admin/config")
@@ -115,7 +114,7 @@ async def update_cafeteria_config(profile: Profile, admin: dict = Depends(requir
     saved = save_profile(profile, admin["email"])
     await asyncio.to_thread(model.retrain)
     await asyncio.to_thread(model.refresh_plan_cache)
-    return {"profile": saved.model_dump(), "mode": DATA_MODE}
+    return {"profile": saved.model_dump(), "mode": datamode.current_mode()}
 
 
 @app.get("/api/predict", dependencies=[Depends(require_staff)])

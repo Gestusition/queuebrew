@@ -1,11 +1,13 @@
 from collections import defaultdict
 from datetime import datetime, timedelta
+from typing import Literal
 from uuid import UUID
 
 import clock
+import datamode
 from auth import require_sensor, require_user
 from cafeteria import get_profile
-from config import DATA_MODE, HISTORY_DAYS, MAX_OCCUPANCY, PUSHOVER_APP_TOKEN, PUSHOVER_USER_KEY
+from config import HISTORY_DAYS, MAX_OCCUPANCY, PUSHOVER_APP_TOKEN, PUSHOVER_USER_KEY
 from database import as_utc, connection
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import JSONResponse
@@ -24,14 +26,17 @@ class ObservationInput(BaseModel):
     serviceSeconds: float | None = Field(default=None, gt=0, le=3600)
     menuCategory: str = ""
     eventId: UUID | None = None
-    # Accepted only in simulation mode, where the virtual circuit stamps crossings with simulated time.
+    # The virtual circuit posts as "simulation" and stamps crossings with simulated time.
+    source: Literal["sensor", "simulation"] = "sensor"
     recordedAt: datetime | None = None
 
     @model_validator(mode="after")
     def valid_measurement(self):
+        if self.source == "simulation" and not datamode.is_simulation():
+            raise ValueError("Simulation mode is off")
         if self.recordedAt is not None:
-            if DATA_MODE != "simulation":
-                raise ValueError("recordedAt is accepted only in simulation mode")
+            if self.source != "simulation":
+                raise ValueError("recordedAt is accepted only from the virtual circuit")
             if self.recordedAt.tzinfo is None:
                 raise ValueError("recordedAt needs a time zone")
             now = clock.now()
@@ -54,13 +59,13 @@ def local_day_start(now: datetime) -> str:
     return clock.iso(local.replace(hour=0, minute=0, second=0, microsecond=0))
 
 
-def current_occupancy(db, now: datetime | None = None) -> int:
+def current_occupancy(db, now: datetime | None = None, source: str | None = None) -> int:
     """People in line now. The count restarts each local day so sensor drift does not carry over."""
     latest = db.execute(
         """SELECT occupancy FROM observations
-           WHERE source <> 'demo' AND recorded_at >= ?
+           WHERE source = ? AND recorded_at >= ?
            ORDER BY recorded_at DESC, id DESC LIMIT 1""",
-        (local_day_start(now or clock.now()),),
+        (source or datamode.observation_source(), local_day_start(now or clock.now())),
     ).fetchone()
     return int(latest[0]) if latest else 0
 
@@ -70,15 +75,19 @@ def dashboard(_: dict = Depends(require_user)):
     profile = get_profile()
     local_time = profile.zone
     now = clock.now()
+    source = datamode.observation_source()
     with connection() as db:
         latest = db.execute(
             """SELECT occupancy, arrivals, departures, recorded_at, source
-               FROM observations WHERE source <> 'demo'
-               ORDER BY recorded_at DESC, id DESC LIMIT 1"""
+               FROM observations WHERE source = ?
+               ORDER BY recorded_at DESC, id DESC LIMIT 1""",
+            (source,),
         ).fetchone()
-        waiting_tickets = db.execute("SELECT COUNT(*) FROM tickets WHERE status = 'waiting'").fetchone()[0]
+        waiting_tickets = db.execute(
+            "SELECT COUNT(*) FROM tickets WHERE status = 'waiting' AND mode = ?", (datamode.current_mode(),)
+        ).fetchone()[0]
         result = {
-            "occupancy": current_occupancy(db, now) if latest else 0,
+            "occupancy": current_occupancy(db, now, source) if latest else 0,
             "arrivals": int(latest["arrivals"]) if latest else 0,
             "departures": int(latest["departures"]) if latest else 0,
             "todayArrivals": 0,
@@ -99,9 +108,9 @@ def dashboard(_: dict = Depends(require_user)):
             end_utc = clock.iso(start_local + timedelta(days=1))
             today_rows = db.execute(
                 """SELECT recorded_at, arrivals, occupancy FROM observations
-                   WHERE source <> 'demo' AND recorded_at >= ? AND recorded_at < ?
+                   WHERE source = ? AND recorded_at >= ? AND recorded_at < ?
                    ORDER BY recorded_at DESC, id DESC""",
-                (start_utc, end_utc),
+                (source, start_utc, end_utc),
             ).fetchall()
             result["todayArrivals"] = sum(int(row["arrivals"]) for row in today_rows)
             result["trend"] = [
@@ -114,8 +123,8 @@ def dashboard(_: dict = Depends(require_user)):
             cutoff = clock.iso(now - timedelta(days=HISTORY_DAYS + 1))
             heat_rows = db.execute(
                 """SELECT recorded_at, occupancy FROM observations
-                   WHERE source <> 'demo' AND recorded_at >= ?""",
-                (cutoff,),
+                   WHERE source = ? AND recorded_at >= ?""",
+                (source, cutoff),
             ).fetchall()
             buckets: dict[tuple[str, int], list[int]] = defaultdict(list)
             for row in heat_rows:
@@ -138,15 +147,16 @@ def dashboard(_: dict = Depends(require_user)):
 def add_observation(payload: ObservationInput, background_tasks: BackgroundTasks):
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        recorded_at = payload.recordedAt or clock.now()
-        occupancy = max(0, current_occupancy(db, recorded_at) + payload.arrivals - payload.departures)
+        # A real counter keeps wall time even while the dashboard shows the simulation.
+        recorded_at = payload.recordedAt or (clock.now() if payload.source == "simulation" else clock.real_now())
+        occupancy = max(0, current_occupancy(db, recorded_at, payload.source) + payload.arrivals - payload.departures)
         if occupancy > MAX_OCCUPANCY:
             raise HTTPException(status_code=400, detail="Occupancy exceeds supported range")
         inserted = db.execute(
             """INSERT INTO observations
                (recorded_at, arrivals, departures, occupancy, observed_wait_minutes,
                 service_seconds, menu_category, event_id, source)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sensor')
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(event_id) WHERE event_id IS NOT NULL DO NOTHING
                RETURNING occupancy""",
             (
@@ -158,10 +168,11 @@ def add_observation(payload: ObservationInput, background_tasks: BackgroundTasks
                 payload.serviceSeconds,
                 payload.menuCategory or None,
                 str(payload.eventId) if payload.eventId else None,
+                payload.source,
             ),
         ).fetchone()
         if inserted is None:
             return JSONResponse({"duplicate": True}, status_code=200)
-    if occupancy >= get_profile().occupancyAlertThreshold:
+    if payload.source == "sensor" and occupancy >= get_profile().occupancyAlertThreshold:
         background_tasks.add_task(send_pushover, occupancy)
     return JSONResponse({"occupancy": occupancy}, status_code=201)

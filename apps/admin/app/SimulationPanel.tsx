@@ -132,9 +132,9 @@ export function SimulationPanel({ compact = false }: { compact?: boolean }) {
         </div>
         {!compact && (
           <p className={styles.hint}>
-            The virtual circuit replaces the USB card: it generates entrance and exit crossings from the cafeteria profile and
-            posts them through the bridge. Simulation records live in their own database and never mix with sensor history.
-            {!status.circuitConnected && " Start it with bun run dev:sim, or bun run sensor:simulate next to a simulation API."}
+            The virtual circuit stands in for the USB card: it generates entrance and exit crossings from the cafeteria profile and
+            posts them through the bridge. Simulation records are tagged and never mix with live sensor history.
+            {!status.circuitConnected && " The circuit starts with bun run dev; run bun run sensor:simulate if the API runs elsewhere."}
           </p>
         )}
       </div>

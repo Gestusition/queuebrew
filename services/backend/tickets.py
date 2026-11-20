@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+import datamode
 from auth import ROLE_RANK, require_staff, require_user
 from cafeteria import get_profile
 from config import checked_ticket_id
@@ -37,13 +38,13 @@ def ticket_payload(row, waiting_ahead: int = 0) -> dict:
     }
 
 
-TICKET_COLUMNS = "id, number, status, created_at, called_at, completed_at, user_email"
+TICKET_COLUMNS = "id, number, status, created_at, called_at, completed_at, user_email, mode"
 
 
-def waiting_ahead_of(db, created_at: str) -> int:
+def waiting_ahead_of(db, created_at: str, mode: str | None = None) -> int:
     return db.execute(
-        "SELECT COUNT(*) FROM tickets WHERE status = 'waiting' AND created_at < ?",
-        (created_at,),
+        "SELECT COUNT(*) FROM tickets WHERE status = 'waiting' AND mode = ? AND created_at < ?",
+        (mode or datamode.current_mode(), created_at),
     ).fetchone()[0]
 
 
@@ -62,9 +63,9 @@ def create_ticket(payload: TicketInput | None = Body(default=None), user: dict =
         db.execute("BEGIN IMMEDIATE")
         active = db.execute(
             f"""SELECT {TICKET_COLUMNS} FROM tickets
-                WHERE user_email = ? AND status IN ('waiting', 'called')
+                WHERE user_email = ? AND mode = ? AND status IN ('waiting', 'called')
                 ORDER BY created_at LIMIT 1""",
-            (user["email"],),
+            (user["email"], datamode.current_mode()),
         ).fetchone()
         if active is not None:
             ahead = waiting_ahead_of(db, active["created_at"]) if active["status"] == "waiting" else 0
@@ -74,10 +75,10 @@ def create_ticket(payload: TicketInput | None = Body(default=None), user: dict =
         created_at = utc_now()
         row = db.execute(
             """INSERT INTO tickets
-               (id, created_at, status, queue_at_arrival, menu_category, user_email)
-               VALUES (?, ?, 'waiting', ?, ?, ?)
+               (id, created_at, status, queue_at_arrival, menu_category, user_email, mode)
+               VALUES (?, ?, 'waiting', ?, ?, ?, ?)
                RETURNING id, number, status, created_at, called_at, completed_at""",
-            (ticket_id, created_at, queue, details.menuCategory or None, user["email"]),
+            (ticket_id, created_at, queue, details.menuCategory or None, user["email"], datamode.current_mode()),
         ).fetchone()
         waiting_ahead = waiting_ahead_of(db, created_at)
     return JSONResponse(ticket_payload(row, waiting_ahead), status_code=201)
@@ -88,8 +89,9 @@ def list_tickets(_: dict = Depends(require_staff)):
     with connection() as db:
         rows = db.execute(
             """SELECT id, number, status, created_at, called_at, completed_at
-               FROM tickets WHERE status IN ('waiting', 'called')
-               ORDER BY created_at, number LIMIT 50"""
+               FROM tickets WHERE status IN ('waiting', 'called') AND mode = ?
+               ORDER BY created_at, number LIMIT 50""",
+            (datamode.current_mode(),),
         ).fetchall()
     return {"tickets": [ticket_payload(row) for row in rows]}
 
@@ -99,8 +101,9 @@ def call_next(background_tasks: BackgroundTasks, _: dict = Depends(require_staff
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")
         next_ticket = db.execute(
-            """SELECT id FROM tickets WHERE status = 'waiting'
-               ORDER BY created_at, number LIMIT 1"""
+            """SELECT id FROM tickets WHERE status = 'waiting' AND mode = ?
+               ORDER BY created_at, number LIMIT 1""",
+            (datamode.current_mode(),),
         ).fetchone()
         if next_ticket is None:
             raise HTTPException(status_code=404, detail="No waiting tickets")
@@ -118,7 +121,7 @@ def get_ticket(ticket_id: str, user: dict = Depends(require_user)):
     ticket_id = checked_ticket_id(ticket_id)
     with connection() as db:
         row = visible_ticket(db, ticket_id, user)
-        waiting_ahead = waiting_ahead_of(db, row["created_at"]) if row["status"] == "waiting" else 0
+        waiting_ahead = waiting_ahead_of(db, row["created_at"], row["mode"]) if row["status"] == "waiting" else 0
     return ticket_payload(row, waiting_ahead)
 
 

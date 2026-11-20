@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from threading import Lock
 
 import clock
+import datamode
 from cafeteria import get_profile
 from config import BOOSTING_MIN_SAMPLES, HISTORY_DAYS, MIN_TRAINING_SAMPLES
 from database import connection
@@ -44,12 +45,14 @@ def retrain() -> None:
             """SELECT occupancy, recorded_at, COALESCE(menu_category, '') AS menu_category,
                       observed_wait_minutes
                FROM observations
-               WHERE source <> 'demo' AND observed_wait_minutes IS NOT NULL"""
+               WHERE source = ? AND observed_wait_minutes IS NOT NULL""",
+            (datamode.observation_source(),),
         ).fetchall()
         tickets = db.execute(
             """SELECT queue_at_arrival, created_at, called_at,
                       COALESCE(menu_category, '') AS menu_category
-               FROM tickets WHERE called_at IS NOT NULL"""
+               FROM tickets WHERE called_at IS NOT NULL AND mode = ?""",
+            (datamode.current_mode(),),
         ).fetchall()
 
     samples = []
@@ -102,16 +105,18 @@ def capacity_plan() -> dict:
     with connection() as db:
         arrivals = db.execute(
             """SELECT recorded_at, arrivals FROM observations
-               WHERE source <> 'demo' AND recorded_at >= ?""",
-            (cutoff,),
+               WHERE source = ? AND recorded_at >= ?""",
+            (datamode.observation_source(), cutoff),
         ).fetchall()
         service_observations = db.execute(
             """SELECT service_seconds FROM observations
-               WHERE source <> 'demo' AND service_seconds IS NOT NULL"""
+               WHERE source = ? AND service_seconds IS NOT NULL""",
+            (datamode.observation_source(),),
         ).fetchall()
         completed_tickets = db.execute(
             """SELECT called_at, completed_at FROM tickets
-               WHERE completed_at IS NOT NULL AND called_at IS NOT NULL"""
+               WHERE completed_at IS NOT NULL AND called_at IS NOT NULL AND mode = ?""",
+            (datamode.current_mode(),),
         ).fetchall()
 
     totals = defaultdict(float)

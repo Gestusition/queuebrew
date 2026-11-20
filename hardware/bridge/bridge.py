@@ -166,7 +166,8 @@ def run_simulation(stop: Event | None = None, poll_seconds: float = 0.5) -> None
             status = fetch_json("/api/simulation/clock")
         except urllib.error.HTTPError as error:
             if error.code == 409:
-                announce("The API is not in simulation mode. Start it with bun run dev:sim; waiting...")
+                announce("Virtual circuit idle: simulation mode is off. Turn it on in Admin settings.")
+                epoch = None
             elif error.code == 401:
                 announce("The API rejected the sensor token. Set the same SENSOR_TOKEN for the API and bridge.")
             else:
@@ -195,6 +196,7 @@ def run_simulation(stop: Event | None = None, poll_seconds: float = 0.5) -> None
                 "arrivals": arrivals,
                 "departures": departures,
                 "eventId": str(uuid.uuid4()),
+                "source": "simulation",
                 "recordedAt": max(item[0] for item in readings).isoformat(),
             }
             deliver(body, f"+{arrivals} / -{departures} at {body['recordedAt'][11:19]} UTC")

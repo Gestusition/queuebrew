@@ -403,6 +403,76 @@ test.describe.serial("live cafeteria journey", () => {
     }
   });
 
+  test("admins switch simulation mode on and off without mixing simulated and live records", async ({ browser, request }, testInfo) => {
+    const admin = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+    const student = await browser.newContext();
+    try {
+      await signIn(admin, ADMIN, "admin");
+      await signIn(student, "sim-student@queuebrew.test", "student");
+      const page = await admin.newPage();
+      await page.goto(surfaces.admin);
+      await page.getByRole("button", { name: "Settings" }).click();
+      const simulationSwitch = page.getByRole("switch", { name: "Enable simulation mode" });
+      await expect(simulationSwitch).toHaveAttribute("aria-checked", "false");
+      await simulationSwitch.click();
+      await expect(simulationSwitch).toHaveAttribute("aria-checked", "true");
+      await expect(page.getByRole("heading", { name: "Simulation" })).toBeVisible();
+      await expect(page.getByText("Virtual circuit not connected")).toBeVisible();
+      await expect(page.getByText(/^Simulation \d/)).toBeVisible();
+      expect((await (await request.get(`${apiURL}/api/config`)).json()).mode).toBe("simulation");
+
+      // The virtual circuit reads the clock with the sensor token and posts tagged crossings.
+      const clock = await (await request.get(`${apiURL}/api/simulation/clock`, { headers: SENSOR })).json();
+      expect(clock).toMatchObject({ enabled: true, paused: false });
+      const simulated = await request.post(`${apiURL}/api/observations`, {
+        data: { arrivals: 7, departures: 2, eventId: crypto.randomUUID(), source: "simulation", recordedAt: clock.clock },
+        headers: SENSOR,
+      });
+      expect(simulated.status()).toBe(201);
+      expect((await simulated.json()).occupancy).toBe(5);
+      const dashboard = await (await admin.request.get(`${surfaces.admin}/api/dashboard`)).json();
+      expect(dashboard).toMatchObject({ occupancy: 5, dataSource: "simulation" });
+
+      // A real counter that stays connected keeps writing live data.
+      const live = await request.post(`${apiURL}/api/observations`, { data: { arrivals: 1, eventId: crypto.randomUUID() }, headers: SENSOR });
+      expect((await live.json()).occupancy).toBe(2);
+      expect((await (await admin.request.get(`${surfaces.admin}/api/dashboard`)).json()).occupancy).toBe(5);
+
+      const slider = page.getByRole("slider", { name: /Simulation speed/ });
+      await slider.fill("8");
+      await expect.poll(async () => (await (await admin.request.get(`${surfaces.admin}/api/simulation`)).json()).speed).toBe(60);
+      await page.getByRole("button", { name: "Pause" }).click();
+      await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
+      await hideDevOverlay(page);
+      await page.screenshot({ path: testInfo.outputPath("admin-simulation.png"), fullPage: true });
+
+      const ticketPage = await student.newPage();
+      await ticketPage.goto(surfaces.ticket);
+      await expect(ticketPage.getByText("5 people")).toBeVisible();
+      await ticketPage.getByRole("button", { name: "Take a ticket" }).click();
+      await expect(ticketPage.locator("[data-status='waiting']")).toHaveText("0 ahead of you");
+      const queue = await (await admin.request.get(`${surfaces.admin}/api/tickets/queue`)).json();
+      expect(queue.tickets).toHaveLength(1);
+
+      await page.getByRole("button", { name: "Resume" }).click();
+      await simulationSwitch.click();
+      await expect(simulationSwitch).toHaveAttribute("aria-checked", "false");
+      await expect(page.getByRole("heading", { name: "Simulation" })).toHaveCount(0);
+      expect((await request.get(`${apiURL}/api/simulation/clock`, { headers: SENSOR })).status()).toBe(409);
+      expect(await (await admin.request.get(`${surfaces.admin}/api/tickets/queue`)).json(), "simulated tickets stay in simulation").toEqual({ tickets: [] });
+      expect((await (await admin.request.get(`${surfaces.admin}/api/dashboard`)).json())).toMatchObject({ occupancy: 2, dataSource: "sensor" });
+      const rejected = await request.post(`${apiURL}/api/observations`, {
+        data: { arrivals: 1, source: "simulation", eventId: crypto.randomUUID() },
+        headers: SENSOR,
+      });
+      expect(rejected.status(), "the circuit cannot write while simulation mode is off").toBe(400);
+      const departure = await request.post(`${apiURL}/api/observations`, { data: { departures: 1, eventId: crypto.randomUUID() }, headers: SENSOR });
+      expect((await departure.json()).occupancy).toBe(1);
+    } finally {
+      await Promise.all([admin.close(), student.close()]);
+    }
+  });
+
   test("ticket, staff, and sign-in pages fit phone and desktop layouts and pass accessibility checks", async ({ browser }, testInfo) => {
     async function audit(page: Page, label: string) {
       const horizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

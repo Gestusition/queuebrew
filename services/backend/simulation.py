@@ -11,9 +11,9 @@ import time
 from datetime import UTC, datetime, timedelta
 from threading import Lock
 
+import datamode
 from auth import require_admin, require_sensor, require_staff
 from cafeteria import WEEKDAYS, get_profile
-from config import DATA_MODE
 from database import connection, utc_now
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -28,7 +28,7 @@ _state: dict | None = None
 
 
 def enabled() -> bool:
-    return DATA_MODE == "simulation"
+    return datamode.is_simulation()
 
 
 def next_service_start(after: datetime) -> datetime:
@@ -101,6 +101,13 @@ def _persist(state: dict) -> None:
         )
 
 
+def refresh_model() -> None:
+    import model  # imported lazily to avoid an import cycle
+
+    model.retrain()
+    model.refresh_plan_cache()
+
+
 def persist_now() -> None:
     with _lock:
         _persist(_state_locked())
@@ -113,6 +120,8 @@ def now() -> datetime:
 
 def roll_over_if_closed() -> None:
     """Jump to the next service day once the simulated cafeteria has closed."""
+    if not enabled():
+        return
     profile = get_profile()
     with _lock:
         state = _state_locked()
@@ -133,7 +142,7 @@ async def run_clock() -> None:
         try:
             await asyncio.to_thread(roll_over_if_closed)
             ticks += 1
-            if ticks % 10 == 0:
+            if ticks % 10 == 0 and enabled():
                 await asyncio.to_thread(persist_now)
         except Exception as error:
             print(f"Simulation clock update failed: {error}", flush=True)
@@ -157,7 +166,7 @@ def status_payload(state: dict) -> dict:
 
 def require_enabled() -> None:
     if not enabled():
-        raise HTTPException(status_code=409, detail="Simulation mode is off. Start the stack with bun run dev:sim.")
+        raise HTTPException(status_code=409, detail="Simulation mode is off. Turn it on in Admin settings.")
 
 
 @router.get("/api/simulation", dependencies=[Depends(require_staff)])
@@ -170,13 +179,21 @@ def simulation_status():
 
 class SimulationControl(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    enabled: bool | None = None
     speed: float | None = Field(default=None, ge=MIN_SPEED, le=MAX_SPEED)
     paused: bool | None = None
     action: str | None = Field(default=None, pattern="^(next-day|restart-day)$")
 
 
-@router.post("/api/simulation", dependencies=[Depends(require_admin), Depends(require_enabled)])
-def control_simulation(payload: SimulationControl):
+@router.post("/api/simulation")
+def control_simulation(payload: SimulationControl, admin: dict = Depends(require_admin)):
+    if payload.enabled is not None and payload.enabled != enabled():
+        datamode.set_mode("simulation" if payload.enabled else "live", admin["email"])
+        refresh_model()
+    if not enabled():
+        if payload.speed is not None or payload.paused is not None or payload.action:
+            require_enabled()
+        return {"enabled": False}
     profile = get_profile()
     with _lock:
         state = _state_locked()

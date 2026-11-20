@@ -111,7 +111,8 @@ class SimulationBridgeTest(unittest.TestCase):
             bridge.run_simulation(stop, poll_seconds=0)
         self.assertEqual(len(posted), 1)
         body = posted[0]
-        self.assertEqual(set(body), {"arrivals", "departures", "eventId", "recordedAt"})
+        self.assertEqual(set(body), {"arrivals", "departures", "eventId", "source", "recordedAt"})
+        self.assertEqual(body["source"], "simulation")
         self.assertGreater(body["arrivals"], 50)
         self.assertLessEqual(datetime.fromisoformat(body["recordedAt"]), clock)
 

@@ -100,15 +100,13 @@ Saving the profile retrains the model and recalculates staffing. Operational lim
 
 ## Simulation mode
 
-```bash
-bun run dev:sim        # or bun run dev:sim:lan for phones
-```
+Turn on **Admin → Settings → Enable simulation mode** (under the demo switch). `bun run dev` already runs the virtual circuit next to the USB bridge; it idles until simulation mode is on.
 
-Simulation mode runs the whole stack as if a counter were attached. The bridge's USB source is replaced by a virtual circuit: customers arrive by a time-varying Poisson process shaped by the profile, pass the stations in order with gamma-distributed service times, and leave. The entrance and exit sensors report crossings with the profile's miss and double count rates. Crossings go through the bridge's normal delivery path with event ids and retries, stamped with simulated time.
+Simulation mode runs the whole stack as if a counter were attached. The virtual circuit stands in for the USB card: customers arrive by a time-varying Poisson process shaped by the profile, pass the stations in order with gamma-distributed service times, and leave. The entrance and exit sensors report crossings with the profile's miss and double count rates. Crossings go through the bridge's normal delivery path with event ids and retries, stamped with simulated time.
 
 The API owns the simulated clock. **Admin → Dashboard** and **Settings → Simulation** show the simulated time and a speed slider from 0.25x through real time (1x) to 300x, plus pause, restart day, and next service day. After closing time the clock jumps to the next day with expected customers; anyone still inside leaves at the jump.
 
-Simulation records are stored in `data-simulation/` (or `SIMULATION_DATA_DIR`) and never mix with sensor history in `data/`. Demo mode is separate: it stays in the browser and works in either mode. Simulated crossings feed occupancy, history, and arrival rates; like real sensors they carry no service times, so learned predictions and staffing still need completed tickets.
+The switch applies to every app and user. Both modes share the SQLite file: simulated crossings are stored with source `simulation` and tickets with mode `simulation`, and every dashboard, forecast, and staffing query reads only the active mode, so simulated records never mix with live sensor history. A real counter that stays connected keeps recording live data with wall time. Demo mode is separate: it stays in the browser and works in either mode. Simulated crossings feed occupancy, history, and arrival rates; like real sensors they carry no service times, so learned predictions and staffing still need completed tickets.
 
 `bun run sensor:simulate` runs only the virtual circuit against an API that is already in simulation mode.
 
@@ -125,7 +123,8 @@ Default development settings work without an `.env` file. For custom settings, c
 | `PUBLIC_ORIGINS` | Origins allowed to start the Google redirect flow; defaults to localhost and 127.0.0.1 ports 3000 to 3002. |
 | `AUTH_DEV_LOGIN` | Development email sign-in; on by default outside production, must be off in production. |
 | `SENSOR_TOKEN` | Shared secret between bridge and API. |
-| `SQLITE_DATA_DIR`, `SIMULATION_DATA_DIR` | Host directories mounted at `/data` for live and simulation runs. |
+| `SQLITE_DATA_DIR` | Host directory mounted at `/data`. |
+| `QUEUEBREW_MODE` | Initial data mode (`live` or `simulation`) before an admin changes it. |
 | `FRONTEND_ORIGIN` | Allowed CORS origin for direct API calls; browsers normally use the same-origin `/api` proxy. |
 | `PUSHOVER_APP_TOKEN`, `PUSHOVER_USER_KEY` | Occupancy alert credentials. Empty values disable this sender in development. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web Push sender keys and contact. |
@@ -237,7 +236,7 @@ When changing backend routes, update `coveredRoutes` in `tests/e2e/queue.spec.ts
 | The phone cannot open the app | Use `bun run dev:lan`, the printed address, and the same network; allow the ports through the Windows firewall. |
 | Google sign-in says the address cannot use the redirect flow | Open the app on localhost, add the origin to `PUBLIC_ORIGINS` and the OAuth client, or configure the device client. |
 | The bridge reports a rejected sensor token | Use the same `SENSOR_TOKEN` for the API and the bridge. |
-| Simulation shows "Virtual circuit not connected" | Start with `bun run dev:sim`, or run `bun run sensor:simulate` next to a simulation API. |
+| Simulation shows "Virtual circuit not connected" | Keep `bun run dev` running, or run `bun run sensor:simulate` if the API runs elsewhere. |
 | Predictions or staffing are unavailable | Collect arrivals and measured service or wait durations; demo mode does not train the model. |
 | Turn notifications are unavailable | Web Push needs HTTPS (or localhost) and VAPID keys. |
 

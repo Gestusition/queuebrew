@@ -2,12 +2,16 @@
   "name": "queuebrew",
   "private": true,
   "packageManager": "bun@1.4.2",
-  "workspaces": ["apps/admin", "apps/staff", "apps/ticket", "packages/shared", "tests/e2e"],
+  "workspaces": [
+    "apps/admin",
+    "apps/staff",
+    "apps/ticket",
+    "packages/shared",
+    "tests/e2e"
+  ],
   "scripts": {
     "dev": "python scripts/develop.py",
     "dev:lan": "python scripts/develop.py --lan",
-    "dev:sim": "python scripts/develop.py --simulate",
-    "dev:sim:lan": "python scripts/develop.py --simulate --lan",
     "dev:down": "docker compose -f compose.yaml -f compose.dev.yaml down --remove-orphans",
     "start:prod": "docker compose --env-file .env.production -f compose.yaml -f compose.production.yaml up --build --force-recreate --remove-orphans",
     "stop:prod": "docker compose --env-file .env.production -f compose.yaml -f compose.production.yaml down --remove-orphans",

@@ -344,7 +344,7 @@ function AdminDashboard() {
               </section>
               <Breakdown data={data} days={days} profile={profile} />
             </div>
-            {!data.hasData && <p className={styles.emptyHint}>{simulation ? "Waiting for the virtual circuit. Start it with bun run dev:sim." : "Waiting for live sensor readings. Use Settings to enable demo mode for a presentation."}</p>}
+            {!data.hasData && <p className={styles.emptyHint}>{simulation ? "Waiting for the virtual circuit. It runs with bun run dev." : "Waiting for live sensor readings. Use Settings to enable demo mode for a presentation."}</p>}
           </>
         )}
 

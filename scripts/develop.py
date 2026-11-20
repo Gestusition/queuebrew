@@ -1,10 +1,11 @@
 """Run Docker development services and the host sensor bridge together.
 
+The USB bridge and the virtual circuit both run. The virtual circuit stays idle until an
+admin turns on simulation mode in Admin settings.
+
 Options:
   --lan       Publish the ticket, staff, and admin apps on this computer's network
               addresses so phones on the same network can open them.
-  --simulate  Replace the USB card with the virtual circuit and keep its records
-              in a separate SQLite directory (data-simulation/).
 """
 
 import argparse
@@ -58,10 +59,9 @@ def load_env_file(path: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--lan", action="store_true", help="publish the web apps on the local network")
-    parser.add_argument("--simulate", action="store_true", help="run the virtual circuit instead of the USB bridge")
     options = parser.parse_args()
 
-    if not options.simulate and importlib.util.find_spec("serial") is None:
+    if importlib.util.find_spec("serial") is None:
         print("Install the bridge dependency first: python -m pip install -r hardware/bridge/requirements.txt", flush=True)
         return 1
 
@@ -74,27 +74,28 @@ def main() -> int:
         environment["ALLOWED_DEV_ORIGINS"] = ",".join(addresses)
         hosts += addresses
         print("LAN mode publishes the web apps to every device on this network. Use it on trusted networks only.", flush=True)
-    if options.simulate:
-        environment["QUEUEBREW_MODE"] = "simulation"
-        environment["SQLITE_DATA_DIR"] = environment.get("SIMULATION_DATA_DIR") or "./data-simulation"
-        print(f"Simulation mode stores records in {environment['SQLITE_DATA_DIR']}.", flush=True)
     for host in hosts:
         print("  " + "   ".join(f"{name}: http://{host}:{port}" for name, port in SURFACES), flush=True)
 
     stop = Event()
-    bridge_args = ["--simulate"] if options.simulate else []
-    bridge = Thread(target=watch_bridge, args=(ROOT / "hardware" / "bridge" / "bridge.py", stop, bridge_args))
+    entrypoint = ROOT / "hardware" / "bridge" / "bridge.py"
+    bridges = [
+        Thread(target=watch_bridge, args=(entrypoint, stop, [])),
+        Thread(target=watch_bridge, args=(entrypoint, stop, ["--simulate"])),
+    ]
     compose = subprocess.Popen(
         COMPOSE + ["up", "--build", "--watch", "--force-recreate", "--remove-orphans"], cwd=ROOT, env=environment
     )
-    bridge.start()
+    for bridge in bridges:
+        bridge.start()
     try:
         return compose.wait()
     except KeyboardInterrupt:
         return 0
     finally:
         stop.set()
-        bridge.join(timeout=5)
+        for bridge in bridges:
+            bridge.join(timeout=5)
         stop_process(compose)
         subprocess.run(COMPOSE + ["down", "--remove-orphans"], cwd=ROOT, env=environment, check=False)
 

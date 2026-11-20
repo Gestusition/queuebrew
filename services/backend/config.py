@@ -11,6 +11,25 @@ VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "")
 VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "")
 VAPID_SUBJECT = os.getenv("VAPID_SUBJECT", "admin@queuebrew.local")
 FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
+APP_ENV = os.getenv("APP_ENV", "development")
+
+
+def env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    value = int(raw)
+    if not minimum <= value <= maximum:
+        raise RuntimeError(f"{name} must be between {minimum} and {maximum}")
+    return value
+
+
+RETRAIN_INTERVAL_SECONDS = env_int("RETRAIN_INTERVAL_SECONDS", 60, 5, 86400)
+MIN_TRAINING_SAMPLES = env_int("MIN_TRAINING_SAMPLES", 10, 2, 100000)
+BOOSTING_MIN_SAMPLES = env_int("BOOSTING_MIN_SAMPLES", 80, 10, 1000000)
+HISTORY_DAYS = env_int("HISTORY_DAYS", 30, 1, 3650)
+MAX_OCCUPANCY = env_int("MAX_OCCUPANCY", 1000, 1, 100000)
+ALERT_COOLDOWN_MINUTES = env_int("ALERT_COOLDOWN_MINUTES", 30, 0, 1440)
 TICKET_ID = re.compile(r"[0-9a-fA-F-]{36}\Z")
 
 
@@ -21,7 +40,7 @@ def checked_ticket_id(ticket_id: str) -> str:
 
 
 def validate_runtime_config() -> None:
-    if os.getenv("APP_ENV", "development") != "production":
+    if APP_ENV != "production":
         return
     required = {
         "SQLITE_PATH": SQLITE_PATH,

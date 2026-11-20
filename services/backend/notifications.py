@@ -7,6 +7,7 @@ import urllib.parse
 import urllib.request
 
 from config import (
+    ALERT_COOLDOWN_MINUTES,
     PUSHOVER_APP_TOKEN,
     PUSHOVER_USER_KEY,
     VAPID_PRIVATE_KEY,
@@ -30,7 +31,7 @@ def send_pushover(occupancy: int) -> None:
     if not PUSHOVER_APP_TOKEN or not PUSHOVER_USER_KEY:
         return
     with _alert_lock:
-        if time.monotonic() - _last_alert < 30 * 60:
+        if _last_alert and time.monotonic() - _last_alert < ALERT_COOLDOWN_MINUTES * 60:
             return
         _last_alert = time.monotonic()
     body = urllib.parse.urlencode(

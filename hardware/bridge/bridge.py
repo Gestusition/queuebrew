@@ -12,6 +12,10 @@ from serial.tools import list_ports
 PORT = os.getenv("SERIAL_PORT", "").strip()
 BAUD = int(os.getenv("SERIAL_BAUD") or "115200")
 API_URL = (os.getenv("QUEUEBREW_API_URL") or "http://127.0.0.1:8080").rstrip("/")
+# Arduino, Arduino.org, CH340, and FTDI USB vendor IDs; extend with SERIAL_VENDOR_IDS=0x1234,0x5678.
+VENDOR_IDS = {0x2341, 0x2A03, 0x1A86, 0x0403} | {
+    int(item, 16) for item in os.getenv("SERIAL_VENDOR_IDS", "").replace(" ", "").split(",") if item
+}
 
 
 def send_event(event: dict) -> None:
@@ -41,7 +45,7 @@ def choose_port(ports) -> tuple[str | None, str]:
     if PORT:
         selected = next((port.device for port in ports if port.device.lower() == PORT.lower()), None)
         return selected, "No card detected. Waiting to plug in..."
-    candidates = [port.device for port in ports if port.vid in (0x2341, 0x2A03, 0x1A86, 0x0403)]
+    candidates = [port.device for port in ports if port.vid in VENDOR_IDS]
     if len(candidates) == 1:
         return candidates[0], ""
     if len(candidates) > 1:

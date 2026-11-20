@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+from cafeteria import get_profile
 from config import checked_ticket_id
 from database import as_utc, connection, utc_now
 from fastapi import APIRouter, BackgroundTasks, Body, HTTPException
@@ -17,8 +18,8 @@ class TicketInput(BaseModel):
     @field_validator("menuCategory")
     @classmethod
     def valid_menu(cls, value: str) -> str:
-        if value not in ("", "standard", "special"):
-            raise ValueError("Menu category must be standard or special")
+        if value and value not in get_profile().menuCategories:
+            raise ValueError("Unknown menu category")
         return value
 
 

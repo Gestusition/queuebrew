@@ -1,10 +1,11 @@
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
-from config import PUSHOVER_APP_TOKEN, PUSHOVER_USER_KEY
-from database import as_utc, connection, utc_now
+import clock
+from cafeteria import get_profile
+from config import HISTORY_DAYS, MAX_OCCUPANCY, PUSHOVER_APP_TOKEN, PUSHOVER_USER_KEY
+from database import as_utc, connection
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from fastapi.responses import JSONResponse
 from model import prediction
@@ -12,13 +13,12 @@ from notifications import send_pushover
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 router = APIRouter()
-LOCAL_TIME = ZoneInfo("Europe/Istanbul")
 
 
 class ObservationInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    arrivals: int = Field(default=0, ge=0, le=1000, strict=True)
-    departures: int = Field(default=0, ge=0, le=1000, strict=True)
+    arrivals: int = Field(default=0, ge=0, le=MAX_OCCUPANCY, strict=True)
+    departures: int = Field(default=0, ge=0, le=MAX_OCCUPANCY, strict=True)
     observedWaitMinutes: float | None = Field(default=None, ge=0, le=180)
     serviceSeconds: float | None = Field(default=None, gt=0, le=3600)
     menuCategory: str = ""
@@ -26,7 +26,7 @@ class ObservationInput(BaseModel):
 
     @model_validator(mode="after")
     def valid_measurement(self):
-        if self.menuCategory not in ("", "standard", "special"):
+        if self.menuCategory and self.menuCategory not in get_profile().menuCategories:
             raise ValueError("Invalid menu category")
         if (
             self.arrivals == 0
@@ -40,6 +40,9 @@ class ObservationInput(BaseModel):
 
 @router.get("/api/dashboard")
 def dashboard():
+    profile = get_profile()
+    local_time = profile.zone
+    now = clock.now()
     with connection() as db:
         latest = db.execute(
             """SELECT occupancy, arrivals, departures, recorded_at, source
@@ -60,17 +63,13 @@ def dashboard():
             "trend": [],
             "heatmap": [],
             "notificationsEnabled": bool(PUSHOVER_APP_TOKEN and PUSHOVER_USER_KEY),
+            "alertThreshold": profile.occupancyAlertThreshold,
+            "now": clock.iso(now),
         }
         if latest:
-            now = datetime.now(LOCAL_TIME)
-            start_local = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            start_utc = start_local.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
-            end_utc = (
-                (start_local + timedelta(days=1))
-                .astimezone(UTC)
-                .isoformat(timespec="microseconds")
-                .replace("+00:00", "Z")
-            )
+            start_local = now.astimezone(local_time).replace(hour=0, minute=0, second=0, microsecond=0)
+            start_utc = clock.iso(start_local)
+            end_utc = clock.iso(start_local + timedelta(days=1))
             today_rows = db.execute(
                 """SELECT recorded_at, arrivals, occupancy FROM observations
                    WHERE source <> 'demo' AND recorded_at >= ? AND recorded_at < ?
@@ -80,12 +79,12 @@ def dashboard():
             result["todayArrivals"] = sum(int(row["arrivals"]) for row in today_rows)
             result["trend"] = [
                 {
-                    "label": datetime.fromisoformat(row["recorded_at"]).astimezone(LOCAL_TIME).strftime("%H:%M"),
+                    "label": datetime.fromisoformat(row["recorded_at"]).astimezone(local_time).strftime("%H:%M"),
                     "occupancy": int(row["occupancy"]),
                 }
                 for row in reversed(today_rows[:12])
             ]
-            cutoff = (datetime.now(UTC) - timedelta(days=31)).isoformat(timespec="microseconds").replace("+00:00", "Z")
+            cutoff = clock.iso(now - timedelta(days=HISTORY_DAYS + 1))
             heat_rows = db.execute(
                 """SELECT recorded_at, occupancy FROM observations
                    WHERE source <> 'demo' AND recorded_at >= ?""",
@@ -93,7 +92,7 @@ def dashboard():
             ).fetchall()
             buckets: dict[tuple[str, int], list[int]] = defaultdict(list)
             for row in heat_rows:
-                local = datetime.fromisoformat(row["recorded_at"]).astimezone(LOCAL_TIME)
+                local = datetime.fromisoformat(row["recorded_at"]).astimezone(local_time)
                 buckets[(local.date().isoformat(), local.hour)].append(int(row["occupancy"]))
             result["heatmap"] = [
                 {
@@ -104,7 +103,7 @@ def dashboard():
                 for (day, hour), values in sorted(buckets.items())
             ]
     if latest:
-        result["prediction"] = prediction(result["occupancy"], datetime.now(LOCAL_TIME).hour)
+        result["prediction"] = prediction(result["occupancy"], now.astimezone(local_time).hour)
     return result
 
 
@@ -117,7 +116,7 @@ def add_observation(payload: ObservationInput, background_tasks: BackgroundTasks
                ORDER BY recorded_at DESC, id DESC LIMIT 1"""
         ).fetchone()
         occupancy = max(0, (int(latest[0]) if latest else 0) + payload.arrivals - payload.departures)
-        if occupancy > 1000:
+        if occupancy > MAX_OCCUPANCY:
             raise HTTPException(status_code=400, detail="Occupancy exceeds supported range")
         inserted = db.execute(
             """INSERT INTO observations
@@ -127,7 +126,7 @@ def add_observation(payload: ObservationInput, background_tasks: BackgroundTasks
                ON CONFLICT(event_id) WHERE event_id IS NOT NULL DO NOTHING
                RETURNING occupancy""",
             (
-                utc_now(),
+                clock.now_iso(),
                 payload.arrivals,
                 payload.departures,
                 occupancy,
@@ -139,6 +138,6 @@ def add_observation(payload: ObservationInput, background_tasks: BackgroundTasks
         ).fetchone()
         if inserted is None:
             return JSONResponse({"duplicate": True}, status_code=200)
-    if occupancy >= 35:
+    if occupancy >= get_profile().occupancyAlertThreshold:
         background_tasks.add_task(send_pushover, occupancy)
     return JSONResponse({"occupancy": occupancy}, status_code=201)

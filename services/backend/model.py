@@ -3,15 +3,16 @@ import io
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from threading import Lock
-from zoneinfo import ZoneInfo
 
+import clock
+from cafeteria import get_profile
+from config import BOOSTING_MIN_SAMPLES, HISTORY_DAYS, MIN_TRAINING_SAMPLES
 from database import connection
 from queue_model import recommend_servers
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error
 
-LOCAL_TIME = ZoneInfo("Europe/Istanbul")
 state_lock = Lock()
 model = None
 validation_mae = None
@@ -25,19 +26,19 @@ def parse_time(value: str) -> datetime:
     return datetime.fromisoformat(value).astimezone(UTC)
 
 
-def model_features(occupancy: int, hour: int, day_of_week: int, menu_category: str):
+model_categories: tuple[str, ...] = ()
+
+
+def model_features(occupancy: int, hour: int, day_of_week: int, menu_category: str, categories: tuple[str, ...]):
     category = menu_category.lower()
-    return [
-        float(occupancy),
-        float(hour),
-        float(day_of_week),
-        float(category == "standard"),
-        float(category == "special"),
-    ]
+    return [float(occupancy), float(hour), float(day_of_week)] + [float(category == item) for item in categories]
 
 
 def retrain() -> None:
-    global model, validation_mae, sample_count, trained_at, model_name
+    global model, validation_mae, sample_count, trained_at, model_name, model_categories
+    profile = get_profile()
+    local_time = profile.zone
+    categories = tuple(profile.menuCategories)
     with connection() as db:
         observations = db.execute(
             """SELECT occupancy, recorded_at, COALESCE(menu_category, '') AS menu_category,
@@ -61,7 +62,7 @@ def retrain() -> None:
         samples.append((event, int(row["queue_at_arrival"]), row["menu_category"], wait))
     samples.sort(key=lambda sample: sample[0])
 
-    if len(samples) < 10:
+    if len(samples) < MIN_TRAINING_SAMPLES:
         with state_lock:
             model = None
             validation_mae = None
@@ -73,13 +74,13 @@ def retrain() -> None:
     features = []
     targets = []
     for event, occupancy, category, wait in samples:
-        local = event.astimezone(LOCAL_TIME)
-        features.append(model_features(occupancy, local.hour, (local.weekday() + 1) % 7, category))
+        local = event.astimezone(local_time)
+        features.append(model_features(occupancy, local.hour, (local.weekday() + 1) % 7, category, categories))
         targets.append(wait)
-    split = max(8, int(len(samples) * 0.8))
+    split = min(len(samples) - 1, max(MIN_TRAINING_SAMPLES - 2, int(len(samples) * 0.8)))
     estimator = (
         HistGradientBoostingRegressor(max_depth=3, max_iter=100, min_samples_leaf=10, random_state=42)
-        if len(samples) >= 80
+        if len(samples) >= BOOSTING_MIN_SAMPLES
         else LinearRegression()
     )
     estimator.fit(features[:split], targets[:split])
@@ -89,12 +90,15 @@ def retrain() -> None:
         model = estimator
         validation_mae = round(mae, 2)
         sample_count = len(samples)
-        trained_at = datetime.now(LOCAL_TIME).isoformat()
+        trained_at = clock.now().astimezone(local_time).isoformat()
         model_name = type(estimator).__name__
+        model_categories = categories
 
 
 def capacity_plan() -> dict:
-    cutoff = (datetime.now(UTC) - timedelta(days=30)).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    profile = get_profile()
+    local_time = profile.zone
+    cutoff = clock.iso(clock.now() - timedelta(days=HISTORY_DAYS))
     with connection() as db:
         arrivals = db.execute(
             """SELECT recorded_at, arrivals FROM observations
@@ -113,7 +117,7 @@ def capacity_plan() -> dict:
     totals = defaultdict(float)
     days = defaultdict(set)
     for row in arrivals:
-        event = parse_time(row["recorded_at"]).astimezone(LOCAL_TIME)
+        event = parse_time(row["recorded_at"]).astimezone(local_time)
         totals[event.hour] += int(row["arrivals"])
         days[event.hour].add(event.date())
     seconds = [float(row["service_seconds"]) for row in service_observations]
@@ -129,9 +133,16 @@ def capacity_plan() -> dict:
         return {"status": "needs-service-data", "serviceSecondsMean": None, "hours": [], "shifts": []}
     service_per_hour = 3600 / service_mean
     hours = [
-        recommend_servers(totals[hour] / max(1, len(days[hour])), service_per_hour, hour)
+        recommend_servers(
+            totals[hour] / max(1, len(days[hour])),
+            service_per_hour,
+            hour,
+            profile.targetWaitMinutes,
+            profile.maxUtilization,
+            profile.maxServers,
+        )
         for hour in sorted(totals)
-        if 8 <= hour <= 20
+        if profile.openHour <= hour < profile.closeHour
     ]
     shifts = []
     for row in hours:
@@ -145,7 +156,8 @@ def capacity_plan() -> dict:
     return {
         "status": "ready",
         "serviceSecondsMean": round(service_mean, 2),
-        "targetWaitMinutes": 10,
+        "targetWaitMinutes": profile.targetWaitMinutes,
+        "maxServers": profile.maxServers,
         "hours": hours,
         "shifts": shifts,
     }
@@ -172,6 +184,7 @@ def prediction(occupancy: int, hour: int, day_of_week: int | None = None, menu_c
         samples = sample_count
         last_trained = trained_at
         algorithm = model_name
+        categories = model_categories
     plan = get_plan()
     staffing = next((row for row in plan["hours"] if row["hour"] == hour), None)
     if estimator is None:
@@ -185,8 +198,10 @@ def prediction(occupancy: int, hour: int, day_of_week: int | None = None, menu_c
             "trainedAt": None,
             "algorithm": "M/M/c",
         }
-    day = day_of_week if day_of_week is not None else (datetime.now(LOCAL_TIME).weekday() + 1) % 7
-    wait = max(0, min(180, float(estimator.predict([model_features(occupancy, hour, day, menu_category)])[0])))
+    local_now = clock.now().astimezone(get_profile().zone)
+    day = day_of_week if day_of_week is not None else (local_now.weekday() + 1) % 7
+    features = model_features(occupancy, hour, day, menu_category, categories)
+    wait = max(0, min(180, float(estimator.predict([features])[0])))
     return {
         "waitMinutes": round(wait, 1),
         "recommendedStaff": staffing["recommendedStaff"] if staffing else None,

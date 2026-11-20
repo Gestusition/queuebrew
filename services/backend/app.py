@@ -2,7 +2,8 @@ import asyncio
 from contextlib import asynccontextmanager
 
 import model
-from config import FRONTEND_ORIGIN, validate_runtime_config
+from cafeteria import Profile, get_profile, save_profile
+from config import FRONTEND_ORIGIN, RETRAIN_INTERVAL_SECONDS, validate_runtime_config
 from database import initialize_database
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -15,7 +16,7 @@ from tickets import router as tickets_router
 
 async def periodic_retraining() -> None:
     while True:
-        await asyncio.sleep(60)
+        await asyncio.sleep(RETRAIN_INTERVAL_SECONDS)
         try:
             await asyncio.to_thread(model.retrain)
             await asyncio.to_thread(model.refresh_plan_cache)
@@ -64,12 +65,20 @@ async def http_error(request: Request, error: HTTPException):
 async def validation_error(request: Request, error: RequestValidationError):
     if request.url.path.startswith("/api/"):
         path = request.url.path
+        if path.startswith("/api/admin/"):
+            messages = [
+                f"{'.'.join(str(part) for part in item['loc'][1:])}: {item['msg']}".lstrip(": ")
+                for item in error.errors()
+            ]
+            return PlainTextResponse("Invalid settings\n" + "\n".join(messages) + "\n", status_code=400)
         detail = (
             "Invalid observation"
             if path == "/api/observations"
             else "Invalid push subscription"
             if path.endswith("/subscription")
             else "Invalid ticket"
+            if path.startswith("/api/tickets")
+            else "Invalid request"
         )
         return PlainTextResponse(f"{detail}\n", status_code=400)
     return JSONResponse({"detail": error.errors()}, status_code=422)
@@ -83,6 +92,19 @@ def api_health():
 @app.get("/health")
 def model_health():
     return model.model_health()
+
+
+@app.get("/api/config")
+def cafeteria_config():
+    return {"profile": get_profile().model_dump()}
+
+
+@app.post("/api/admin/config")
+async def update_cafeteria_config(profile: Profile):
+    saved = save_profile(profile, None)
+    await asyncio.to_thread(model.retrain)
+    await asyncio.to_thread(model.refresh_plan_cache)
+    return {"profile": saved.model_dump()}
 
 
 @app.get("/api/predict")

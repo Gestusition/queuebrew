@@ -37,11 +37,18 @@ def simulate_wait_minutes(arrivals_per_hour: float, service_per_hour: float, ser
     return sum(waits[100:]) / len(waits[100:])
 
 
-def recommend_servers(arrivals_per_hour: float, service_per_hour: float, hour: int, target_wait: float = 10) -> dict:
-    for servers in range(1, 13):
+def recommend_servers(
+    arrivals_per_hour: float,
+    service_per_hour: float,
+    hour: int,
+    target_wait: float,
+    max_utilization: float,
+    max_servers: int,
+) -> dict:
+    for servers in range(1, max_servers + 1):
         utilization = arrivals_per_hour / (servers * service_per_hour)
         analytical = erlang_c_wait_minutes(arrivals_per_hour, service_per_hour, servers)
-        if utilization <= 0.85 and analytical <= target_wait:
+        if utilization <= max_utilization and analytical <= target_wait:
             simulated = simulate_wait_minutes(arrivals_per_hour, service_per_hour, servers, seed=hour + 41027)
             return {
                 "hour": hour,

@@ -2,8 +2,14 @@
 
 from datetime import UTC, datetime
 
+from config import DATA_MODE
+
 
 def now() -> datetime:
+    if DATA_MODE == "simulation":
+        import simulation
+
+        return simulation.now()
     return datetime.now(UTC)
 
 

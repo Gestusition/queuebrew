@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 
 import model
+import simulation
 from auth import require_admin, require_staff
 from auth import router as auth_router
 from cafeteria import Profile, get_profile, save_profile
@@ -32,15 +33,21 @@ async def lifespan(_: FastAPI):
     initialize_database()
     await asyncio.to_thread(model.retrain)
     await asyncio.to_thread(model.refresh_plan_cache)
-    task = asyncio.create_task(periodic_retraining())
+    tasks = [asyncio.create_task(periodic_retraining())]
+    if simulation.enabled():
+        tasks.append(asyncio.create_task(simulation.run_clock()))
     try:
         yield
     finally:
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        if simulation.enabled():
+            simulation.persist_now()
 
 
 app = FastAPI(title="QueueBrew API", lifespan=lifespan)
@@ -52,6 +59,7 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 app.include_router(auth_router)
+app.include_router(simulation.router)
 app.include_router(observations_router)
 app.include_router(tickets_router)
 app.include_router(push_router)

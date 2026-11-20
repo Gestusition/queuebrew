@@ -7,6 +7,7 @@ from database import as_utc, connection, utc_now
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from notifications import notify_ticket_turn
+from observations import current_occupancy
 from pydantic import BaseModel, ConfigDict, field_validator
 
 router = APIRouter()
@@ -68,11 +69,7 @@ def create_ticket(payload: TicketInput | None = Body(default=None), user: dict =
         if active is not None:
             ahead = waiting_ahead_of(db, active["created_at"]) if active["status"] == "waiting" else 0
             return JSONResponse(ticket_payload(active, ahead), status_code=200)
-        latest = db.execute(
-            """SELECT occupancy FROM observations WHERE source <> 'demo'
-               ORDER BY recorded_at DESC, id DESC LIMIT 1"""
-        ).fetchone()
-        queue = int(latest[0]) if latest else 0
+        queue = current_occupancy(db)
         ticket_id = str(uuid4())
         created_at = utc_now()
         row = db.execute(

@@ -1,13 +1,19 @@
+import argparse
 import json
 import os
 import time
 import urllib.error
 import urllib.request
 import uuid
+from datetime import UTC, datetime
 from threading import Event
 
-import serial
-from serial.tools import list_ports
+try:
+    import serial
+    from serial.tools import list_ports
+except ImportError:  # The virtual circuit does not need pyserial.
+    serial = None
+    list_ports = None
 
 PORT = os.getenv("SERIAL_PORT", "").strip()
 BAUD = int(os.getenv("SERIAL_BAUD") or "115200")
@@ -29,15 +35,43 @@ def send_event(event: dict) -> None:
         or (arrivals, departures) not in ((1, 0), (0, 1))
     ):
         raise ValueError("Invalid directional count")
-    request = urllib.request.Request(
-        f"{API_URL}/api/observations",
-        data=json.dumps(event).encode("utf-8"),
-        headers={"Content-Type": "application/json", **({"X-Sensor-Token": SENSOR_TOKEN} if SENSOR_TOKEN else {})},
-        method="POST",
+    post_observation(event)
+
+
+def api_request(path: str, body: dict | None = None):
+    headers = {"X-Sensor-Token": SENSOR_TOKEN} if SENSOR_TOKEN else {}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    return urllib.request.Request(
+        f"{API_URL}{path}",
+        data=json.dumps(body).encode("utf-8") if body is not None else None,
+        headers=headers,
+        method="POST" if body is not None else "GET",
     )
-    with urllib.request.urlopen(request, timeout=5) as response:
+
+
+def post_observation(body: dict) -> None:
+    with urllib.request.urlopen(api_request("/api/observations", body), timeout=5) as response:
         if response.status not in (200, 201):
             raise RuntimeError(f"API returned {response.status}")
+
+
+def deliver(body: dict, label: str) -> bool:
+    """Send one observation with bounded retries; the event id stays the same across retries."""
+    for attempt in range(5):
+        try:
+            post_observation(body)
+            print(f"Accepted: {label}", flush=True)
+            return True
+        except (urllib.error.URLError, TimeoutError) as error:
+            if isinstance(error, urllib.error.HTTPError) and error.code < 500:
+                print(f"Skipped event: API returned {error.code}", flush=True)
+                return False
+            if attempt == 4:
+                print(f"Skipped event: {error}", flush=True)
+                return False
+            time.sleep(0.5 * (attempt + 1))
+    return False
 
 
 def choose_port(ports) -> tuple[str | None, str]:
@@ -53,6 +87,8 @@ def choose_port(ports) -> tuple[str | None, str]:
 
 
 def main(stop: Event | None = None) -> None:
+    if serial is None:
+        raise SystemExit("Install the bridge dependency first: python -m pip install -r hardware/bridge/requirements.txt")
     stop = stop or Event()
     last_message = None
 
@@ -97,8 +133,82 @@ def main(stop: Event | None = None) -> None:
             stop.wait(1)
 
 
+def fetch_json(path: str) -> dict:
+    with urllib.request.urlopen(api_request(path), timeout=5) as response:
+        return json.loads(response.read())
+
+
+def run_simulation(stop: Event | None = None, poll_seconds: float = 0.5) -> None:
+    """Drive the virtual circuit from the API's simulated clock and post its crossings."""
+    from virtual_circuit import VirtualCircuit  # noqa: PLC0415
+
+    stop = stop or Event()
+    circuit = None
+    epoch = None
+    profile_checked = 0.0
+    last_message = None
+
+    def announce(message: str) -> None:
+        nonlocal last_message
+        if message != last_message:
+            print(message, flush=True)
+            last_message = message
+
+    while not stop.is_set():
+        try:
+            if circuit is None or time.monotonic() - profile_checked > 30:
+                profile = fetch_json("/api/config")["profile"]
+                profile_checked = time.monotonic()
+                if circuit is None:
+                    circuit = VirtualCircuit(profile)
+                else:
+                    circuit.apply_profile(profile)
+            status = fetch_json("/api/simulation/clock")
+        except urllib.error.HTTPError as error:
+            if error.code == 409:
+                announce("The API is not in simulation mode. Start it with bun run dev:sim; waiting...")
+            elif error.code == 401:
+                announce("The API rejected the sensor token. Set the same SENSOR_TOKEN for the API and bridge.")
+            else:
+                announce(f"Simulation clock unavailable (HTTP {error.code}); waiting...")
+            stop.wait(2)
+            continue
+        except (urllib.error.URLError, TimeoutError, ValueError):
+            announce(f"Waiting for the API at {API_URL}...")
+            stop.wait(2)
+            continue
+
+        clock = datetime.fromisoformat(status["clock"].replace("Z", "+00:00")).astimezone(UTC)
+        readings = []
+        if epoch != status["epoch"] or circuit.clock is None or clock < circuit.clock:
+            if circuit.clock is not None:
+                readings += circuit.close_day(circuit.clock)
+            circuit.reset(clock)
+            epoch = status["epoch"]
+            announce(f"Virtual circuit running at {status['speed']:g}x from {status['localClock'][:16]}")
+        readings += circuit.advance(clock)
+        if readings:
+            # One observation per poll keeps API load bounded at high simulation speeds.
+            arrivals = sum(item[1] for item in readings)
+            departures = sum(item[2] for item in readings)
+            body = {
+                "arrivals": arrivals,
+                "departures": departures,
+                "eventId": str(uuid.uuid4()),
+                "recordedAt": max(item[0] for item in readings).isoformat(),
+            }
+            deliver(body, f"+{arrivals} / -{departures} at {body['recordedAt'][11:19]} UTC")
+        stop.wait(poll_seconds)
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="QueueBrew sensor bridge")
+    parser.add_argument("--simulate", action="store_true", help="run the virtual circuit instead of a USB card")
+    options = parser.parse_args()
     try:
-        main()
+        if options.simulate or os.getenv("SENSOR_SOURCE", "").strip().lower() == "simulation":
+            run_simulation()
+        else:
+            main()
     except KeyboardInterrupt:
         pass

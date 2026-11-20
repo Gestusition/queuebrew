@@ -20,6 +20,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { demoDashboard, demoPlan } from "./demo";
 import styles from "./page.module.css";
 import { SettingsView } from "./settings";
+import { SimulationPanel, useSimulationStatus } from "./SimulationPanel";
 import type { Dashboard, HeatCell, Plan } from "./types";
 
 type View = "dashboard" | "patterns" | "model" | "settings";
@@ -292,12 +293,13 @@ function AdminDashboard() {
   const prediction = data.prediction;
   const hasValidationError = prediction?.validationMae !== null && prediction?.validationMae !== undefined;
   const simulation = config?.mode === "simulation";
+  const { status: simulationStatus } = useSimulationStatus(simulation && !demoEnabled, POLL_INTERVAL_MS);
   const badge: HeaderBadge = demoEnabled
     ? { label: "Demo mode", tone: "demo" }
     : connection === "offline"
       ? { label: "Offline", tone: "offline" }
       : simulation
-        ? { label: "Simulation", tone: "simulation" }
+        ? { label: simulationStatus?.paused ? "Simulation paused" : `Simulation ${simulationStatus ? `${simulationStatus.speed}x` : ""}`.trim(), tone: "simulation" }
         : { label: "Live", tone: "live" };
   const title = view === "dashboard" ? "Dashboard" : view === "patterns" ? "Queue patterns" : view === "model" ? "Model health" : "Settings";
   const subtitle = view === "dashboard"
@@ -324,6 +326,8 @@ function AdminDashboard() {
           </div>
         )}
 
+        {view === "dashboard" && simulation && !demoEnabled && <SimulationPanel compact />}
+
         {view === "dashboard" && profile && (
           <>
             <div className={styles.statsGrid}>
@@ -340,7 +344,7 @@ function AdminDashboard() {
               </section>
               <Breakdown data={data} days={days} profile={profile} />
             </div>
-            {!data.hasData && <p className={styles.emptyHint}>Waiting for live sensor readings. Use Settings to enable demo mode for a presentation.</p>}
+            {!data.hasData && <p className={styles.emptyHint}>{simulation ? "Waiting for the virtual circuit. Start it with bun run dev:sim." : "Waiting for live sensor readings. Use Settings to enable demo mode for a presentation."}</p>}
           </>
         )}
 

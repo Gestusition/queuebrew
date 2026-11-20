@@ -5,7 +5,7 @@ from uuid import UUID
 import clock
 from auth import require_sensor, require_user
 from cafeteria import get_profile
-from config import HISTORY_DAYS, MAX_OCCUPANCY, PUSHOVER_APP_TOKEN, PUSHOVER_USER_KEY
+from config import DATA_MODE, HISTORY_DAYS, MAX_OCCUPANCY, PUSHOVER_APP_TOKEN, PUSHOVER_USER_KEY
 from database import as_utc, connection
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import JSONResponse
@@ -24,9 +24,19 @@ class ObservationInput(BaseModel):
     serviceSeconds: float | None = Field(default=None, gt=0, le=3600)
     menuCategory: str = ""
     eventId: UUID | None = None
+    # Accepted only in simulation mode, where the virtual circuit stamps crossings with simulated time.
+    recordedAt: datetime | None = None
 
     @model_validator(mode="after")
     def valid_measurement(self):
+        if self.recordedAt is not None:
+            if DATA_MODE != "simulation":
+                raise ValueError("recordedAt is accepted only in simulation mode")
+            if self.recordedAt.tzinfo is None:
+                raise ValueError("recordedAt needs a time zone")
+            now = clock.now()
+            if not now - timedelta(days=1) <= self.recordedAt <= now + timedelta(minutes=1):
+                raise ValueError("recordedAt is outside the simulated day")
         if self.menuCategory and self.menuCategory not in get_profile().menuCategories:
             raise ValueError("Invalid menu category")
         if (
@@ -37,6 +47,22 @@ class ObservationInput(BaseModel):
         ):
             raise ValueError("Empty observation")
         return self
+
+
+def local_day_start(now: datetime) -> str:
+    local = now.astimezone(get_profile().zone)
+    return clock.iso(local.replace(hour=0, minute=0, second=0, microsecond=0))
+
+
+def current_occupancy(db, now: datetime | None = None) -> int:
+    """People in line now. The count restarts each local day so sensor drift does not carry over."""
+    latest = db.execute(
+        """SELECT occupancy FROM observations
+           WHERE source <> 'demo' AND recorded_at >= ?
+           ORDER BY recorded_at DESC, id DESC LIMIT 1""",
+        (local_day_start(now or clock.now()),),
+    ).fetchone()
+    return int(latest[0]) if latest else 0
 
 
 @router.get("/api/dashboard")
@@ -52,7 +78,7 @@ def dashboard(_: dict = Depends(require_user)):
         ).fetchone()
         waiting_tickets = db.execute("SELECT COUNT(*) FROM tickets WHERE status = 'waiting'").fetchone()[0]
         result = {
-            "occupancy": int(latest["occupancy"]) if latest else 0,
+            "occupancy": current_occupancy(db, now) if latest else 0,
             "arrivals": int(latest["arrivals"]) if latest else 0,
             "departures": int(latest["departures"]) if latest else 0,
             "todayArrivals": 0,
@@ -112,11 +138,8 @@ def dashboard(_: dict = Depends(require_user)):
 def add_observation(payload: ObservationInput, background_tasks: BackgroundTasks):
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        latest = db.execute(
-            """SELECT occupancy FROM observations WHERE source <> 'demo'
-               ORDER BY recorded_at DESC, id DESC LIMIT 1"""
-        ).fetchone()
-        occupancy = max(0, (int(latest[0]) if latest else 0) + payload.arrivals - payload.departures)
+        recorded_at = payload.recordedAt or clock.now()
+        occupancy = max(0, current_occupancy(db, recorded_at) + payload.arrivals - payload.departures)
         if occupancy > MAX_OCCUPANCY:
             raise HTTPException(status_code=400, detail="Occupancy exceeds supported range")
         inserted = db.execute(
@@ -127,7 +150,7 @@ def add_observation(payload: ObservationInput, background_tasks: BackgroundTasks
                ON CONFLICT(event_id) WHERE event_id IS NOT NULL DO NOTHING
                RETURNING occupancy""",
             (
-                clock.now_iso(),
+                clock.iso(recorded_at),
                 payload.arrivals,
                 payload.departures,
                 occupancy,

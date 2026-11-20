@@ -1,0 +1,204 @@
+"""Virtual clock and controls for simulation mode.
+
+In simulation mode the API owns a clock that runs at an adjustable speed. The virtual circuit
+(hardware/bridge/virtual_circuit.py) reads it, generates sensor crossings up to that time, and
+posts them like the USB bridge does. Dashboards, history, and forecasts then use simulated time.
+"""
+
+import asyncio
+import json
+import time
+from datetime import UTC, datetime, timedelta
+from threading import Lock
+
+from auth import require_admin, require_sensor, require_staff
+from cafeteria import WEEKDAYS, get_profile
+from config import DATA_MODE
+from database import connection, utc_now
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+router = APIRouter()
+MIN_SPEED = 0.25
+MAX_SPEED = 300.0
+CIRCUIT_TIMEOUT_SECONDS = 5.0
+
+_lock = Lock()
+_state: dict | None = None
+
+
+def enabled() -> bool:
+    return DATA_MODE == "simulation"
+
+
+def next_service_start(after: datetime) -> datetime:
+    """First opening time at or after `after` on a day with expected customers."""
+    profile = get_profile()
+    local = after.astimezone(profile.zone)
+    for offset in range(8):
+        day = (local + timedelta(days=offset)).date()
+        if profile.dailyCustomers[WEEKDAYS[day.weekday()]] <= 0:
+            continue
+        opening = datetime(day.year, day.month, day.day, profile.openHour, tzinfo=profile.zone)
+        closing = datetime(day.year, day.month, day.day, 0, tzinfo=profile.zone) + timedelta(hours=profile.closeHour)
+        if offset == 0 and local >= closing:
+            continue
+        return max(opening, after.astimezone(profile.zone)) if offset == 0 else opening
+    return after
+
+
+def _initial_state() -> dict:
+    with connection() as db:
+        row = db.execute("SELECT value FROM settings WHERE key = 'simulation'").fetchone()
+    saved = json.loads(row["value"]) if row else {}
+    clock = datetime.fromisoformat(saved["clock"]) if saved.get("clock") else None
+    if clock is None:
+        today = datetime.now(UTC).astimezone(get_profile().zone)
+        clock = next_service_start(today.replace(hour=0, minute=0, second=0, microsecond=0))
+    return {
+        "anchor_clock": clock.astimezone(UTC),
+        "anchor_real": time.monotonic(),
+        "speed": min(MAX_SPEED, max(MIN_SPEED, float(saved.get("speed", 10.0)))),
+        "paused": bool(saved.get("paused", False)),
+        "epoch": int(saved.get("epoch", 0)),
+        "circuit_seen": 0.0,
+    }
+
+
+def _state_locked() -> dict:
+    global _state
+    if _state is None:
+        _state = _initial_state()
+    return _state
+
+
+def _clock_of(state: dict) -> datetime:
+    if state["paused"]:
+        return state["anchor_clock"]
+    elapsed = time.monotonic() - state["anchor_real"]
+    return state["anchor_clock"] + timedelta(seconds=elapsed * state["speed"])
+
+
+def _reanchor(state: dict, clock: datetime) -> None:
+    state["anchor_clock"] = clock
+    state["anchor_real"] = time.monotonic()
+
+
+def _persist(state: dict) -> None:
+    value = json.dumps(
+        {
+            "clock": _clock_of(state).isoformat(),
+            "speed": state["speed"],
+            "paused": state["paused"],
+            "epoch": state["epoch"],
+        }
+    )
+    with connection() as db:
+        db.execute(
+            """INSERT INTO settings(key, value, updated_at) VALUES ('simulation', ?, ?)
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
+            (value, utc_now()),
+        )
+
+
+def persist_now() -> None:
+    with _lock:
+        _persist(_state_locked())
+
+
+def now() -> datetime:
+    with _lock:
+        return _clock_of(_state_locked())
+
+
+def roll_over_if_closed() -> None:
+    """Jump to the next service day once the simulated cafeteria has closed."""
+    profile = get_profile()
+    with _lock:
+        state = _state_locked()
+        clock = _clock_of(state)
+        local = clock.astimezone(profile.zone)
+        closing = local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(hours=profile.closeHour)
+        if local < closing:
+            return
+        _reanchor(state, next_service_start(closing + timedelta(seconds=1)).astimezone(UTC))
+        state["epoch"] += 1
+        _persist(state)
+
+
+async def run_clock() -> None:
+    ticks = 0
+    while True:
+        await asyncio.sleep(1)
+        try:
+            await asyncio.to_thread(roll_over_if_closed)
+            ticks += 1
+            if ticks % 10 == 0:
+                await asyncio.to_thread(persist_now)
+        except Exception as error:
+            print(f"Simulation clock update failed: {error}", flush=True)
+
+
+def status_payload(state: dict) -> dict:
+    profile = get_profile()
+    clock = _clock_of(state)
+    return {
+        "enabled": True,
+        "clock": clock.isoformat().replace("+00:00", "Z"),
+        "localClock": clock.astimezone(profile.zone).isoformat(),
+        "speed": state["speed"],
+        "paused": state["paused"],
+        "epoch": state["epoch"],
+        "minSpeed": MIN_SPEED,
+        "maxSpeed": MAX_SPEED,
+        "circuitConnected": time.monotonic() - state["circuit_seen"] < CIRCUIT_TIMEOUT_SECONDS,
+    }
+
+
+def require_enabled() -> None:
+    if not enabled():
+        raise HTTPException(status_code=409, detail="Simulation mode is off. Start the stack with bun run dev:sim.")
+
+
+@router.get("/api/simulation", dependencies=[Depends(require_staff)])
+def simulation_status():
+    if not enabled():
+        return {"enabled": False}
+    with _lock:
+        return status_payload(_state_locked())
+
+
+class SimulationControl(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    speed: float | None = Field(default=None, ge=MIN_SPEED, le=MAX_SPEED)
+    paused: bool | None = None
+    action: str | None = Field(default=None, pattern="^(next-day|restart-day)$")
+
+
+@router.post("/api/simulation", dependencies=[Depends(require_admin), Depends(require_enabled)])
+def control_simulation(payload: SimulationControl):
+    profile = get_profile()
+    with _lock:
+        state = _state_locked()
+        clock = _clock_of(state)
+        _reanchor(state, clock)
+        if payload.speed is not None:
+            state["speed"] = payload.speed
+        if payload.paused is not None:
+            state["paused"] = payload.paused
+        if payload.action:
+            local = clock.astimezone(profile.zone)
+            midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+            target = midnight + timedelta(days=1) if payload.action == "next-day" else midnight
+            _reanchor(state, next_service_start(target).astimezone(UTC))
+            state["epoch"] += 1
+        _persist(state)
+        return status_payload(state)
+
+
+@router.get("/api/simulation/clock", dependencies=[Depends(require_sensor), Depends(require_enabled)])
+def circuit_clock():
+    with _lock:
+        state = _state_locked()
+        state["circuit_seen"] = time.monotonic()
+        return status_payload(state)

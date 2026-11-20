@@ -3,7 +3,7 @@
 .card { display: grid; gap: 14px; max-width: 460px; padding: 30px; border: 1px solid #dedede; border-radius: 25px; background: #fafafa; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
 .card h1 { margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -1px; }
 .lead { margin: 0; color: #5f6b7d; font-size: 14px; line-height: 1.55; }
-.hint { margin: 0; color: #6b7684; font-size: 12px; line-height: 1.5; }
+.hint { margin: 0; color: #5f6b7a; font-size: 12px; line-height: 1.5; }
 .error { margin: 0; color: #a03a4a; font-size: 13px; }
 .googleButton { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 44px; padding: 10px 16px; border: 1px solid #d6dbe3; border-radius: 11px; background: #fff; color: #253047; font-size: 14px; font-weight: 600; }
 .googleButton:hover { border-color: #b9c3d3; background: #f7f9fc; }
@@ -23,8 +23,8 @@
 .account { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .accountText { display: grid; min-width: 0; text-align: right; line-height: 1.2; }
 .accountText strong { overflow: hidden; color: #30343b; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.accountText small { color: #7a8594; font-size: 11px; }
-.signOut { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; background: transparent; color: #6b7684; }
+.accountText small { color: #5f6b7a; font-size: 11px; }
+.signOut { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; background: transparent; color: #5f6b7a; }
 .signOut:hover { color: #3563e9; }
 @media (max-width: 700px) {
   .main { padding: 36px 16px 100px; }

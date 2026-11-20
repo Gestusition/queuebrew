@@ -4,11 +4,23 @@
 
 QueueBrew collects cafeteria arrivals and service measurements, displays the live queue, issues student tickets, predicts waiting time, and recommends staffing for busy hours.
 
-Students use `/ticket` to take and track a ticket; cafeteria staff use `/staff` to call and complete service; the dashboard at `/` shows sensor occupancy, predictions, and staffing recommendations. Hardware is needed for measured occupancy and arrival rates, but ticketing and browser demo mode can be used without a connected counter.
+It runs as three web apps that share one FastAPI service:
+
+| App | Port | Who | What |
+| --- | --- | --- | --- |
+| Ticket | 3000 | Students | Take a ticket, follow its position, opt in to a turn notification |
+| Staff | 3001 | Staff | Call the next ticket and complete service |
+| Admin | 3002 | Admins | Everything: dashboard, patterns, model health, staffing plan, ticket and staff views, cafeteria profile, roles, demo and simulation controls |
+
+Every app requires a Google sign-in. Hardware is needed for measured occupancy, but ticketing, browser demo mode, and simulation mode work without a connected counter.
 
 ## Contents
 
 - [Run locally](#run-locally)
+- [Open the apps from a phone](#open-the-apps-from-a-phone)
+- [Sign-in and roles](#sign-in-and-roles)
+- [Cafeteria profile](#cafeteria-profile)
+- [Simulation mode](#simulation-mode)
 - [Configuration](#configuration)
 - [Ticket behavior](#ticket-behavior)
 - [Production run](#production-run)
@@ -16,17 +28,17 @@ Students use `/ticket` to take and track a ticket; cafeteria staff use `/staff` 
 - [API reference](#api-reference)
 - [Model assumptions and limits](#model-assumptions-and-limits)
 - [Sensor setup](#sensor-setup)
-- [Automated end-to-end checks](#automated-end-to-end-checks)
-- [CI scope](#ci-scope)
+- [Automated checks](#automated-checks)
 - [Troubleshooting](#troubleshooting)
 - [Validation still required](#validation-still-required)
 
 ## Tech stack
 
-- **Web app:** Next.js 16, React 19, TypeScript, and Tailwind CSS 4
+- **Web apps:** Next.js 16, React 19, TypeScript, and Tailwind CSS 4 in a Bun workspace (`apps/ticket`, `apps/staff`, `apps/admin`, `packages/shared`)
 - **API:** Python, FastAPI, and Uvicorn
 - **Data and prediction:** SQLite, scikit-learn, and M/M/c queue modeling
 - **Sensor hardware:** Arduino Nano firmware with HC-SR04 sensors; Python serial bridge using pySerial
+- **Simulation:** discrete-event virtual circuit in the bridge
 - **Notifications:** Web Push (`pywebpush`) and Pushover
 - **Development and deployment:** Bun 1.4.2 and Docker Compose
 
@@ -38,111 +50,159 @@ Install Bun 1.4.2, Python 3.12 or later, and Docker Desktop with Docker Compose 
 bun run dev
 ```
 
-Run all root commands from the cloned repository directory. No root `bun install` is required for the development launcher; Docker builds install the app and API dependencies. Python runs the USB bridge on the host even when no hardware is connected.
+No root `bun install` is required for the launcher; Docker installs web and API dependencies. Keep the command running. Compose Watch syncs app and shared-package edits into the containers, restarts the API after backend edits, and rebuilds after dependency changes. The same command runs the USB sensor bridge on the host and reloads it after Python edits. With no card attached it prints `No card detected. Waiting to plug in...` once. Stop everything with Ctrl+C; SQLite data in `data/` is preserved. `bun run dev:down` stops leftover development containers.
 
-Keep this command running while developing. Compose Watch syncs web edits into the container so Next.js can update the open page, restarts the API after backend edits, and rebuilds containers after dependency changes. When upgrading from the previous development command, run `bun run dev:down` and start `bun run dev` once to activate Watch. The development override is not used by `bun run start:prod`.
+Open [Ticket](http://localhost:3000), [Staff](http://localhost:3001), or [Admin](http://localhost:3002). Without Google credentials the sign-in page offers a development email sign-in with a role picker (see [Sign-in and roles](#sign-in-and-roles)). A new database starts empty. To present sample data, open **Admin → Settings → Enable demo mode**; demo data is generated in the browser from the cafeteria profile and never written to SQLite or used for training.
 
-The same command also starts the USB sensor bridge on the host and reloads it after Python edits. With no card attached it prints `No card detected. Waiting to plug in...` once and checks silently for a connection. A single Arduino-compatible USB port is selected automatically; set `SERIAL_PORT` if the port is not recognized or multiple candidates exist. USB adapter identification is not proof of the board model. Plugging in or unplugging a card does not stop the web app or API. Stop the development command with Ctrl+C to close the bridge and containers; SQLite data is preserved.
+## Open the apps from a phone
 
-This starts the Next.js app and one FastAPI backend on port 8080. FastAPI creates and migrates the single SQLite file at `data/queuebrew.sqlite3`. Open [http://localhost:3000](http://localhost:3000). A new database starts empty; existing data stays in the SQLite file between restarts. To present sample data, open **Settings → Enable demo mode**. Sample data is generated in the browser and never written to SQLite or sent to the model.
+```bash
+bun run dev:lan
+```
 
-The student ticket app is at [http://localhost:3000/ticket](http://localhost:3000/ticket). The staff console is at [http://localhost:3000/staff](http://localhost:3000/staff) and loads the active queue automatically. Staff actions and sensor ingestion do not require API keys.
+LAN mode publishes ports 3000 to 3002 on every network interface and prints addresses such as `http://192.168.1.25:3000`. Each app proxies `/api/*` to FastAPI, so the phone needs only the app port; the API stays bound to `127.0.0.1`. No certificate has to be installed on the phone. Use LAN mode only on trusted networks: anyone on the network can reach the apps.
+
+Plain HTTP on a LAN address has two browser limits: Google does not accept LAN IP addresses as OAuth redirect targets, and Web Push needs HTTPS. QueueBrew therefore signs phones in with Google's device flow (enter a code at google.com/device), and turn notifications stay off on LAN HTTP. Both work normally on `localhost` and on HTTPS deployments.
+
+## Sign-in and roles
+
+| Role | Access |
+| --- | --- |
+| Student | Ticket app: one active ticket, only their own tickets |
+| Staff | Student access plus the staff console (call and complete tickets) and plan/prediction data |
+| Admin | Everything, including the cafeteria profile, roles, and simulation controls |
+
+Emails in `ADMIN_EMAILS` always sign in as admins. Other accounts start as students; admins promote them in **Admin → Settings → People and roles**, also before their first sign-in. `ALLOWED_EMAIL_DOMAINS` can restrict sign-in to school domains. Sessions are HttpOnly cookies valid for `SESSION_DAYS` (7 by default). Cookies are scoped to the host, so one sign-in covers all three ports.
+
+Google sign-in uses two OAuth clients from one Google Cloud project (APIs & Services → Credentials):
+
+1. **Web application** client (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`). Add every origin in `PUBLIC_ORIGINS` as an authorized redirect URI with the suffix `/api/auth/google/callback`. The development defaults are `http://localhost:3000` to `:3002` and the same ports on `127.0.0.1`.
+2. **TVs and Limited Input devices** client (`GOOGLE_DEVICE_CLIENT_ID`, `GOOGLE_DEVICE_CLIENT_SECRET`) for phones on the LAN.
+
+The OAuth consent screen needs the `openid`, `email`, and `profile` scopes; while the app is in testing, add each Google account as a test user. Development email sign-in (`AUTH_DEV_LOGIN`) is on by default outside production, is used by the automated tests, and is refused in production.
+
+The bridge is a device, not a person: it sends the `SENSOR_TOKEN` shared secret in `X-Sensor-Token`. An empty token disables the check in development; production requires one of at least 24 characters.
+
+## Cafeteria profile
+
+Operating values live in one profile instead of the code. It is seeded from [`services/backend/cafeteria.default.json`](services/backend/cafeteria.default.json), stored in the SQLite `settings` table, and edited in **Admin → Settings → Cafeteria profile**:
+
+- time zone, opening and closing hours, and named service periods for the dashboard breakdown
+- arrival intervals with relative weights, expected customers per weekday, and wet dish share
+- service stations in order with server counts and mean service seconds (separate mean for wet dishes)
+- menu categories offered on tickets
+- high demand alert threshold, target wait, maximum utilization, and the largest staff count to suggest
+- simulated sensor miss and double count rates
+
+The defaults follow the Industrial Engineering hand-off: service 11:30 to 15:00, interval weights 100/200/100/60/30/10, 500 customers Monday to Wednesday, 450 Thursday, 400 Friday, a 0.4 wet dish share, and soup and rice, main dish, and payment stations with one server each. The station service times are placeholders estimated from that hand-off's queue lengths; replace them with measured means.
+
+Saving the profile retrains the model and recalculates staffing. Operational limits that are not cafeteria-specific are environment variables (see [Configuration](#configuration)). Firmware pins, thresholds, and timing are in [`hardware/arduino/queuebrew_counter/config.h`](hardware/arduino/queuebrew_counter/config.h).
+
+## Simulation mode
+
+```bash
+bun run dev:sim        # or bun run dev:sim:lan for phones
+```
+
+Simulation mode runs the whole stack as if a counter were attached. The bridge's USB source is replaced by a virtual circuit: customers arrive by a time-varying Poisson process shaped by the profile, pass the stations in order with gamma-distributed service times, and leave. The entrance and exit sensors report crossings with the profile's miss and double count rates. Crossings go through the bridge's normal delivery path with event ids and retries, stamped with simulated time.
+
+The API owns the simulated clock. **Admin → Dashboard** and **Settings → Simulation** show the simulated time and a speed slider from 0.25x through real time (1x) to 300x, plus pause, restart day, and next service day. After closing time the clock jumps to the next day with expected customers; anyone still inside leaves at the jump.
+
+Simulation records are stored in `data-simulation/` (or `SIMULATION_DATA_DIR`) and never mix with sensor history in `data/`. Demo mode is separate: it stays in the browser and works in either mode. Simulated crossings feed occupancy, history, and arrival rates; like real sensors they carry no service times, so learned predictions and staffing still need completed tickets.
+
+`bun run sensor:simulate` runs only the virtual circuit against an API that is already in simulation mode.
 
 ## Configuration
 
-Default development settings work without an `.env` file. For custom Compose settings, copy `.env.example` to `.env` at the repository root. Never commit populated environment files or keys.
+Default development settings work without an `.env` file. For custom settings, copy `.env.example` to `.env` at the repository root. `bun run dev` also loads `.env` for the host bridge; process variables take precedence. Never commit populated environment files or keys.
 
 | Variable | Purpose |
 | --- | --- |
-| `NEXT_PUBLIC_API_URL` | API origin used directly by the browser; defaults to `http://localhost:8080`. Embedded at build time in the production web app, so changing it requires a rebuild. |
-| `FRONTEND_ORIGIN` | Allowed browser origin for API CORS; defaults to `http://localhost:3000`. Include the scheme and port where applicable. |
-| `SQLITE_DATA_DIR` | Host directory mounted at `/data` by Compose; defaults to `./data`, or `./data-production` in the production example. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google web OAuth client for localhost and HTTPS origins. |
+| `GOOGLE_DEVICE_CLIENT_ID`, `GOOGLE_DEVICE_CLIENT_SECRET` | Google device-flow client for phones on the LAN. |
+| `ADMIN_EMAILS` | Comma-separated emails that are always admins. Required in production. |
+| `ALLOWED_EMAIL_DOMAINS` | Optional comma-separated domains allowed to sign in. |
+| `PUBLIC_ORIGINS` | Origins allowed to start the Google redirect flow; defaults to localhost and 127.0.0.1 ports 3000 to 3002. |
+| `AUTH_DEV_LOGIN` | Development email sign-in; on by default outside production, must be off in production. |
+| `SENSOR_TOKEN` | Shared secret between bridge and API. |
+| `SQLITE_DATA_DIR`, `SIMULATION_DATA_DIR` | Host directories mounted at `/data` for live and simulation runs. |
+| `FRONTEND_ORIGIN` | Allowed CORS origin for direct API calls; browsers normally use the same-origin `/api` proxy. |
 | `PUSHOVER_APP_TOKEN`, `PUSHOVER_USER_KEY` | Occupancy alert credentials. Empty values disable this sender in development. |
-| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web Push sender keys and contact. Use a real email address or HTTPS contact URL for production. |
-| `SERIAL_PORT`, `SERIAL_BAUD` | Host bridge port selection and baud rate; automatic selection and `115200` by default. |
-| `QUEUEBREW_API_URL` | API origin used by the host bridge; defaults to `http://127.0.0.1:8080`. This is separate from the browser API origin. |
-
-The Python bridge reads process environment variables and does **not** load `.env` or `.env.production`. Export bridge settings in the shell before starting it or `bun run dev`. Compose reads its environment file independently. `SQLITE_PATH` is the backend's database-file setting; Compose already sets it to `/data/queuebrew.sqlite3`.
-
-Staff and sensor endpoints are public to anyone who can reach the API. Add authentication and authorization before exposing this project in production. Keep notification secrets out of `NEXT_PUBLIC_*` variables: those variables are exposed to the browser.
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web Push sender keys and contact. |
+| `SERIAL_PORT`, `SERIAL_BAUD`, `SERIAL_VENDOR_IDS` | Host bridge port selection, baud rate, and extra USB vendor ids. |
+| `QUEUEBREW_API_URL` | API origin used by the host bridge; defaults to `http://127.0.0.1:8080`. |
+| `NEXT_PUBLIC_POLL_INTERVAL_MS` | Browser refresh interval; 5000 by default. |
+| `RETRAIN_INTERVAL_SECONDS`, `MIN_TRAINING_SAMPLES`, `BOOSTING_MIN_SAMPLES`, `HISTORY_DAYS`, `MAX_OCCUPANCY`, `ALERT_COOLDOWN_MINUTES`, `SESSION_DAYS` | Operational limits; defaults 60, 10, 80, 30, 1000, 30, and 7. |
 
 ## Ticket behavior
 
-The browser displays one active ticket at a time. While a ticket is **waiting**, its holder can cancel it and take another. After it is **called**, staff complete the service in `/staff`; the **Take another ticket** button then appears. This is a per-browser display rule, not proof of a person's identity across devices. Ticket position comes from issued tickets. The separate **Sensor occupancy** count shows `—` until the physical counter supplies readings; it is not the number of tickets ahead.
+A signed-in student holds at most one active ticket; taking another while one is waiting or called returns the existing ticket. While a ticket is **waiting**, its holder can cancel it. After it is **called**, staff complete the service; **Take another ticket** then appears. Students can read and cancel only their own tickets. Ticket position comes from issued tickets. The separate **Sensor occupancy** card shows the counter's reading, which restarts each local day so overnight drift does not carry over.
 
 ## Production run
 
-Copy `.env.production.example` to `.env.production`. Set Pushover credentials and VAPID keys. Staff and sensor authentication must be added before public deployment; the production Compose override does not provide it. Set `NEXT_PUBLIC_API_URL` to the public HTTPS origin of the FastAPI service and `FRONTEND_ORIGIN` to the public HTTPS origin of the web app. Generate the VAPID pair with:
-
-```bash
-bun run vapid:generate
-```
-
-Save the printed private key only in the ignored `.env.production` file, and replace the example VAPID subject with a real email address or HTTPS contact URL. Start the production image with:
+Copy `.env.production.example` to `.env.production`. Set Google clients, `ADMIN_EMAILS`, `PUBLIC_ORIGINS`, a random `SENSOR_TOKEN`, Pushover credentials, and VAPID keys. Generate the VAPID pair with `bun run vapid:generate`. Start and stop with:
 
 ```bash
 bun run start:prod
+bun run stop:prod
 ```
 
-The production Compose project uses a separate SQLite file in `data-production/queuebrew.sqlite3` and serves the built Next.js app. Publish both the web and API origins over HTTPS for browser push notifications and PWA installation. Back up the SQLite file with SQLite's backup API or `VACUUM INTO` while the service is running; copying only the main file during WAL activity can miss recent writes.
-
-Both Compose ports bind to `127.0.0.1`, including in production. An HTTPS reverse proxy or equivalent ingress must forward the public web origin to port 3000 and the public API origin to port 8080. These commands build and start local containers; they do not provision DNS, TLS, or a remote server. The production configuration requires all Pushover and VAPID values even if you do not intend to enable notifications yet.
-
-Stop production with `bun run stop:prod`. Database migrations run automatically on API startup. Preserve the data directory and back it up before an upgrade; stopping containers does not delete the bind-mounted database. To restore a backup, stop the API, preserve the existing database and its WAL/SHM files, and restore a consistent SQLite backup into the configured data directory before restarting.
+The production project builds the three apps and stores data in `data-production/`. All ports bind to `127.0.0.1`; an HTTPS reverse proxy must publish the three app origins (for example `ticket.`, `staff.`, and `admin.` hosts) and forward each to its port. The API needs no public origin because every app proxies `/api/*` to it; the bridge reaches it locally or through your own secure tunnel. These commands do not provision DNS, TLS, or a server. Back up SQLite with its backup API or `VACUUM INTO` while running.
 
 ## Live data flow
 
 1. Two HC-SR04 sensors detect order through a doorway. The Arduino Nano sketch sends debounced directional events over USB serial.
-2. The Python bridge adds an event id and posts each event directly to FastAPI's `POST /api/observations` without an API key. FastAPI validates the input and deduplicates retries.
-3. Students take a ticket, choose a menu category, view their place in line, and can opt in to a turn notification. Staff call and complete tickets in the staff console.
-4. Ticket timestamps provide actual waiting and service durations. The serial sensor stream supplies measured arrival and departure rates.
-5. FastAPI retrains every minute on non-demo measurements. It reports held-out MAE after enough measured waits arrive; M/M/c can provide a wait estimate once arrival and service rates exist.
-6. The planner tests staffing counts with M/M/c and a seeded discrete-event simulation, then groups hourly recommendations into shift blocks. Pushover sends occupancy alerts; Web Push sends ticket turn alerts.
+2. The bridge adds an event id and posts each event with the sensor token to `POST /api/observations`. FastAPI validates and deduplicates. In simulation mode the virtual circuit replaces the serial port.
+3. Signed-in students take tickets and choose a menu category; staff call and complete them.
+4. Ticket timestamps provide actual waiting and service durations; the sensor stream supplies arrival and departure rates.
+5. FastAPI retrains on a fixed interval on non-demo measurements and reports held-out MAE.
+6. The planner tests staffing counts with M/M/c and a seeded discrete-event simulation, then groups recommendations into shift blocks. Pushover sends occupancy alerts; Web Push sends ticket turn alerts.
 
 ## API reference
 
-Open [Swagger UI](http://localhost:8080/docs) or [OpenAPI JSON](http://localhost:8080/openapi.json) on the local API for request and response schemas. The browser calls FastAPI directly; CORS must match the web origin.
+Open [Swagger UI](http://localhost:8080/docs) on the local API for schemas. Browsers call the API through their app's `/api` proxy.
 
 | Method and route | Purpose | Access |
 | --- | --- | --- |
-| `GET /api/health` | API liveness | Public |
-| `GET /health` | Model readiness and sample count | Public |
-| `GET /api/dashboard` | Occupancy, history, and model dashboard data | Public |
-| `GET /api/predict` | Wait prediction for `occupancy`, `hour`, optional `dayOfWeek` and `menuCategory` | Public |
-| `GET /api/plan` | Hourly staffing and shift recommendations | Public |
-| `GET /api/arena.csv` | Measured inputs and simulation comparison export | Public |
-| `POST /api/observations` | Sensor observations with deduplicated event IDs | Public |
-| `POST /api/tickets` | Create a ticket; menu category may be empty, `standard`, or `special` | Public |
-| `GET /api/tickets/{ticket_id}` | Read a ticket and its waiting position | Ticket ID |
-| `POST /api/tickets/{ticket_id}/cancel` | Cancel a waiting ticket | Ticket ID |
-| `GET /api/tickets/queue` | List up to 50 active tickets | Public |
-| `POST /api/tickets/next` | Call the oldest waiting ticket | Public |
-| `POST /api/tickets/{ticket_id}/complete` | Complete a called ticket | Ticket ID |
+| `GET /api/health`, `GET /health` | API liveness; model readiness | Public |
+| `GET /api/config` | Cafeteria profile and data mode | Public |
+| `GET /api/auth/session` | Current user and available sign-in methods | Public |
+| `GET /api/auth/google/login`, `GET /api/auth/google/callback` | Google redirect sign-in | Public |
+| `POST /api/auth/device/start`, `POST /api/auth/device/poll` | Google device sign-in | Public |
+| `POST /api/auth/dev-login` | Development email sign-in | Development only |
+| `POST /api/auth/logout` | End the session | Public |
+| `GET /api/dashboard` | Occupancy, history, and prediction | Signed in |
+| `POST /api/tickets` | Take a ticket or return the active one | Signed in |
+| `GET /api/tickets/{id}`, `POST /api/tickets/{id}/cancel` | Read or cancel a ticket | Owner or staff |
+| `POST /api/tickets/{id}/subscription` | Subscribe a ticket to turn notifications | Owner |
 | `GET /api/push/config` | Web Push availability and public key | Public |
-| `POST /api/tickets/{ticket_id}/subscription` | Subscribe a ticket to turn notifications | Ticket ID |
+| `GET /api/tickets/queue`, `POST /api/tickets/next`, `POST /api/tickets/{id}/complete` | Staff queue actions | Staff |
+| `GET /api/predict`, `GET /api/plan`, `GET /api/arena.csv` (and unprefixed aliases) | Prediction, staffing plan, Arena export | Staff |
+| `GET /api/simulation` | Simulated clock and circuit status | Staff |
+| `POST /api/simulation` | Speed, pause, restart day, next service day | Admin |
+| `GET /api/simulation/clock` | Clock for the virtual circuit | Sensor token |
+| `POST /api/observations` | Sensor crossings; `recordedAt` only in simulation mode | Sensor token |
+| `POST /api/admin/config` | Save the cafeteria profile | Admin |
+| `GET /api/admin/users`, `POST /api/admin/users` | List people and set roles | Admin |
 
-No API route requires a staff or sensor key. Ticket IDs grant access to ticket-specific public operations; they are not user authentication. Treat ticket links and stored push subscriptions as sensitive data. CORS controls browser access, but does not authenticate callers.
-
-For `/api/` errors, responses are plain text rather than the usual FastAPI JSON error object. Invalid request bodies return `400`, conflicting ticket transitions return `409`, and prediction without sufficient data returns `503`. `/api/health` reporting `ok` does not mean the model is ready or notifications were delivered.
+`/api/` errors are plain text: `400` invalid input, `401` sign-in or sensor token required, `403` role too low, `409` conflicting transition or mode, `503` missing data or configuration.
 
 ## Model assumptions and limits
 
-The learned wait model requires at least 10 measured wait samples. It uses linear regression below 80 samples and histogram gradient boosting from 80 samples onward. Samples are ordered by time, with the latest portion held out to calculate MAE in minutes before refitting on all samples. Retraining runs at startup and every 60 seconds. Features include sensor occupancy at arrival, local hour, weekday, and menu category; model time grouping uses `Europe/Istanbul`.
+The learned wait model needs `MIN_TRAINING_SAMPLES` measured waits (10 by default). It uses linear regression below `BOOSTING_MIN_SAMPLES` (80) and histogram gradient boosting from there. The latest samples are held out for MAE before refitting on all samples. Features are occupancy at arrival, local hour, weekday, and one indicator per profile menu category, in the profile's time zone.
 
-Staff planning uses arrivals from the last 30 days and available measured service durations, produces recommendations for hours 08–20, and targets a 10-minute wait. M/M/c assumes Poisson arrivals, exponential service durations, and equivalent servers. The simulation is a model-based comparison, not an Arena validation result. Sparse measurements, simultaneous crossings, or changing service patterns can affect estimates; MAE on a small holdout is not proof of cafeteria-wide accuracy.
-
-Without a learned model, a prediction can fall back to M/M/c when an hourly staffing estimate exists. An empty database may instead show unavailable predictions, `needs-arrival-data`, or `needs-service-data`; these states are expected. Demo mode supplies presentation data only and cannot make the live model ready.
+Staff planning uses arrivals from the last `HISTORY_DAYS` days and measured service durations for the profile's open hours, and searches up to the profile's staff maximum for the target wait and utilization. M/M/c assumes Poisson arrivals, exponential service, and equivalent servers. The simulation is a model-based comparison, not an Arena validation result. Demo mode cannot make the live model ready.
 
 ## Sensor setup
 
-The sketch is in `hardware/arduino/queuebrew_counter/queuebrew_counter.ino`:
+Pins, thresholds, and timing are in `hardware/arduino/queuebrew_counter/config.h`:
 
 | Sensor | TRIG | ECHO |
 | --- | --- | --- |
 | A, first along the entering path | D2 | D3 |
 | B, second along the entering path | D4 | D5 |
 
-Power the HC-SR04 sensors from 5V and connect their grounds to the Nano ground. Install the serial bridge dependency and run:
+Power the HC-SR04 sensors from 5V and connect their grounds to the Nano ground. Defaults: 60 cm detection, 75 cm release, 1,500 ms sequence timeout, 500 ms debounce, 70 ms sample interval, 25 ms gap between triggers, and a 25 ms echo timeout. A→B counts an arrival; B→A counts a departure. Tune the values for the actual doorway and verify both directions, pauses, and closely spaced people on hardware.
 
 ```powershell
 python -m pip install -r hardware/bridge/requirements.txt
@@ -150,77 +210,53 @@ $env:SERIAL_PORT = "COM3"
 bun run sensor:bridge
 ```
 
-For standalone bridge development, use `bun run sensor:bridge:dev` instead of starting a second bridge alongside `bun run dev`. It automatically restarts the serial bridge after Python source edits and closes the previous serial connection. Reopening a Nano's serial port may reset the board. Arduino `.ino` changes require compiling and uploading firmware to the connected board; web/API reload does not flash hardware. Verify directional counts again after an upload or serial reconnect. The reload supervisor can be checked without hardware with `python -m unittest discover -s hardware/bridge -p "test_*.py" -v`.
+Use `bun run sensor:bridge:dev` for a standalone bridge with source reload, never alongside `bun run dev`. Reopening a Nano's serial port may reset the board; recheck directional counts after uploads or reconnects. The bridge retries an event up to five times with the same id and has no durable offline queue.
 
-For an API on another host, set `QUEUEBREW_API_URL` to its reachable address. The bridge retries each event with the same id so an interrupted response does not count the crossing twice. Public production deployment needs an authentication design for both the bridge and staff console.
+During the initial breadboard test with hand-triggered sensor sequences on 2026-10-21, the user reported that `+1` entry and `-1` exit counting worked. Calibration at the installed doorway and accuracy with real people still require validation.
 
-Upload the sketch with the Arduino IDE using the board and serial port matching your Nano. Firmware defaults are a 60 cm detection threshold, a 75 cm release threshold, a 1,500 ms sequence timeout, a 500 ms debounce interval, and a 70 ms sample interval, with a 25 ms gap between sensor triggers. A→B counts an arrival; B→A counts a departure. Both sensors must clear before another crossing is counted. Tune these constants in the sketch for the actual doorway and verify both directions, pauses, and closely spaced people on hardware.
+## Automated checks
 
-During the initial breadboard test with hand-triggered sensor sequences on 2026-10-21, the user reported that both `+1` entry and `-1` exit counting worked. This records a successful basic direction/count check. Calibration at the installed doorway and accuracy with real people, pauses, and closely spaced crossings still require validation.
-
-The bridge retries an event up to five times and then logs a skipped event; it has no durable offline event queue. API deduplication prevents accepted retries from double-counting, but does not recover events lost during a prolonged outage. Physical calibration and recovery after missed counts remain deployment responsibilities.
-
-## Instructor coverage
-
-| Requirement | Implementation | Remaining validation |
-| --- | --- | --- |
-| Real arrival and service data | Arduino/HC-SR04 directional counter, serial bridge, service times from completed tickets | Physical calibration and measured counts in the cafeteria |
-| Queue model and Arena simulation | M/M/c calculation and discrete-event simulation; `/api/arena.csv` exports measured hourly inputs and results | An actual Arena run against measured data |
-| Wait prediction and staff planning | Day, hour, queue size, and menu-category features; scheduled linear / gradient-boosted model; M/M/c fallback; grouped shift blocks | Accuracy with real cafeteria data |
-| Live ticketing app | Student tickets, staff call/complete/cancel actions, and five-second queue polling | Acceptance on intended devices; automated coverage is described below |
-| Error monitoring and notifications | Held-out MAE, Pushover occupancy alerts, Web Push turn alerts, installable PWA shell | Real notification delivery and installation on target devices |
-| Historical visualization | Live-only occupancy heat map and service-period breakdown | Representative real sensor history |
-
-The application uses **SQLite**, matching the instructor's table. The browser and serial bridge both call the same FastAPI service; there is no second backend or application API proxy.
-
-## Automated end-to-end checks
-
-The browser suite starts a real FastAPI server and Next.js app, then uses a fresh temporary SQLite database for each run. It covers initial responses from every backend route, two student browsers (including a mobile viewport), ticket order and persistence, staff call and completion without a key, cancellation, sensor input validation without a key, duplicate event retries, and live occupancy updates. It also checks phone-width horizontal overflow and runs automated WCAG A/AA checks on the ticket and staff pages. Failure screenshots and traces aid visual review; there is no pixel-by-pixel visual regression baseline. It disables external notification senders.
-
-Install the backend and web dependencies and Chromium, then run from `apps/web`:
+The Playwright suite in `tests/e2e` starts FastAPI with a fresh temporary SQLite database and the three Next.js apps on ports 18080 and 13000 to 13002, with notification senders disabled and development sign-in on. It covers every API route's access rules and initial state, sign-in gates and role refusals, demo isolation, two students (one on a mobile viewport) with staff call, completion, and cancellation, one-ticket-per-student and ticket privacy, sensor token checks and deduplication, live occupancy, profile editing and role management, and WCAG A/AA checks with phone-width overflow checks on the sign-in, ticket, staff, and admin settings pages.
 
 ```bash
-python -m pip install -r ../../services/backend/requirements.txt
+python -m pip install -r services/backend/requirements.txt
 bun install --frozen-lockfile
-bunx playwright install chromium
-bun run test:e2e
+cd tests/e2e && bunx playwright install chromium && bun run test
 ```
 
-The suite uses ports 13000 and 18080 and refuses to reuse an existing server. CI runs the same suite on each push and pull request to `main`. These checks do not verify physical sensor calibration, notification delivery to a device, or an Arena run.
+When changing backend routes, update `coveredRoutes` in `tests/e2e/queue.spec.ts`; for new pages, update `coveredPages`. Bridge and virtual circuit unit tests run with `python -m unittest discover -s hardware/bridge -p "test_*.py" -v`. These checks do not verify Google sign-in against real Google accounts, physical sensor calibration, notification delivery, or an Arena run.
 
-When adding or changing a backend route, add a behavior assertion to `apps/web/e2e/queue.spec.ts` and update its `coveredRoutes` inventory. The inventory is compared with FastAPI's OpenAPI schema, so a newly declared route fails CI until its coverage is reviewed. The suite also compares Next.js page files with `coveredPages`; add a browser journey when introducing a new page. Keep test data inside the suite's isolated SQLite database.
-
-## CI scope
-
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) defines checks for pushes and pull requests to `main`: frontend type checking and build, Playwright journeys, backend Ruff/syntax/import checks, serial bridge unit tests, dependency audits, and API/web Docker image builds. The frontend audit is non-blocking. Docker builds use `push: false`: this workflow neither publishes images nor deploys a service. Workflow definitions and test coverage describe configured checks; consult the actual GitHub Actions run for pass/fail evidence.
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs type checks and builds for the three apps, the Playwright suite, backend Ruff/syntax/import checks, bridge tests, dependency audits, and Docker image builds without publishing them.
 
 ## Troubleshooting
 
 | Symptom | What to check |
 | --- | --- |
-| Development exits with a missing bridge dependency | Install `hardware/bridge/requirements.txt` using the same Python interpreter that runs `bun run dev`. |
-| Docker startup fails or a port is already allocated | Start Docker Desktop and check for other services on ports 3000/8080. Use `bun run dev:down` to stop this project's development containers. |
-| Browser cannot reach the API or reports CORS errors | Check `NEXT_PUBLIC_API_URL` and `FRONTEND_ORIGIN`. `localhost` means the browser's own device; another device needs a reachable API origin and suitable ingress. |
-| No card is detected, or the serial port is unavailable | Set `SERIAL_PORT`, check the USB cable/driver, and close Serial Monitor or another bridge holding the port. |
-| Predictions or staffing are unavailable | Collect arrival observations and measured service/wait durations; allow the retraining interval to elapse. Demo mode does not train the model. |
-| Turn notifications are unavailable or absent | Check VAPID configuration, browser permission, and the ticket subscription. Production needs HTTPS; configured credentials do not prove delivery. |
-| Production refuses to start | Replace every required notification placeholder in `.env.production`, and supply a real VAPID contact and HTTPS frontend origin. |
+| Development exits with a missing bridge dependency | Install `hardware/bridge/requirements.txt` with the Python that runs `bun run dev`. Simulation mode does not need it. |
+| A port is already allocated | Check for other services on 3000 to 3002 and 8080; run `bun run dev:down`. |
+| The phone cannot open the app | Use `bun run dev:lan`, the printed address, and the same network; allow the ports through the Windows firewall. |
+| Google sign-in says the address cannot use the redirect flow | Open the app on localhost, add the origin to `PUBLIC_ORIGINS` and the OAuth client, or configure the device client. |
+| The bridge reports a rejected sensor token | Use the same `SENSOR_TOKEN` for the API and the bridge. |
+| Simulation shows "Virtual circuit not connected" | Start with `bun run dev:sim`, or run `bun run sensor:simulate` next to a simulation API. |
+| Predictions or staffing are unavailable | Collect arrivals and measured service or wait durations; demo mode does not train the model. |
+| Turn notifications are unavailable | Web Push needs HTTPS (or localhost) and VAPID keys. |
 
-Inspect container output with `docker compose -f compose.yaml -f compose.dev.yaml logs --tail 100 api web`. For production, use `docker compose --env-file .env.production -f compose.yaml -f compose.production.yaml logs --tail 100 api web`. Host bridge messages appear in the terminal running the development launcher or standalone bridge. Redact credentials and ticket identifiers before sharing logs.
+Inspect containers with `docker compose -f compose.yaml -f compose.dev.yaml logs --tail 100 api ticket staff admin`.
 
 ## Validation still required
 
-Physical sensor calibration, actual Pushover/Web Push delivery, and the Arena comparison must be verified when the hardware, credentials, and Arena are available. Production Web Push requires HTTPS. The CSV export and simulation inputs are prepared for the Arena comparison.
-
-Arena's comparison procedure and CSV field mapping are in [docs/arena-validation.md](docs/arena-validation.md).
+Google sign-in with real accounts, physical sensor calibration, Pushover and Web Push delivery, and the Arena comparison must be verified with the actual credentials, hardware, and Arena model. Measured station service times should replace the profile placeholders. Arena's procedure is in [docs/arena-validation.md](docs/arena-validation.md).
 
 ## Layout
 
 ```text
-apps/web/       Dashboard, ticket PWA, and staff console
-services/backend/  FastAPI REST API, SQLite schema, ticketing, notifications, and wait model
-hardware/       Arduino firmware and serial bridge
-docs/           Arena validation procedure
-compose.yaml    Local development
-compose.production.yaml  Production image and secret requirements
+apps/ticket/       Student ticket app (port 3000)
+apps/staff/        Staff console (port 3001)
+apps/admin/        Admin dashboard, settings, and simulation controls (port 3002)
+apps/Dockerfile    Shared image for the three apps
+packages/shared/   Ticket view, staff console, sign-in, header, API helpers, profile types
+services/backend/  FastAPI API, SQLite migrations, auth, simulation clock, model
+hardware/          Arduino firmware, serial bridge, and virtual circuit
+tests/e2e/         Playwright suite
+docs/              Arena validation procedure
 ```

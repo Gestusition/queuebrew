@@ -1,12 +1,25 @@
 import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { type APIRequestContext, type BrowserContext, expect, type Page, request as playwrightRequest, test } from "@playwright/test";
+import { apiURL, surfaces } from "./playwright.config";
 
-const apiURL = "http://127.0.0.1:18080";
+const SENSOR = { "x-sensor-token": "e2e-sensor-token" };
+const ADMIN = "admin@queuebrew.test";
 const coveredRoutes = [
   "GET /api/health",
   "GET /health",
+  "GET /api/config",
+  "POST /api/admin/config",
+  "GET /api/admin/users",
+  "POST /api/admin/users",
+  "GET /api/auth/session",
+  "POST /api/auth/dev-login",
+  "POST /api/auth/logout",
+  "GET /api/auth/google/login",
+  "GET /api/auth/google/callback",
+  "POST /api/auth/device/start",
+  "POST /api/auth/device/poll",
   "GET /api/predict",
   "GET /predict",
   "GET /api/plan",
@@ -18,14 +31,20 @@ const coveredRoutes = [
   "GET /api/push/config",
   "POST /api/tickets/{ticket_id}/subscription",
   "POST /api/tickets",
-  // Staff routes are public; their contracts and browser journey use no credentials.
   "GET /api/tickets/queue",
   "POST /api/tickets/next",
   "GET /api/tickets/{ticket_id}",
   "POST /api/tickets/{ticket_id}/cancel",
   "POST /api/tickets/{ticket_id}/complete",
+  "GET /api/simulation",
+  "POST /api/simulation",
+  "GET /api/simulation/clock",
 ].sort();
-const coveredPages = ["/", "/staff", "/ticket"];
+const coveredPages: Record<keyof typeof surfaces, string[]> = {
+  ticket: ["/", "/ticket"],
+  staff: ["/"],
+  admin: ["/", "/staff", "/ticket"],
+};
 
 function discoverPages(directory: string, segments: string[] = []): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -36,8 +55,25 @@ function discoverPages(directory: string, segments: string[] = []): string[] {
   });
 }
 
+async function apiAs(email: string, role: "student" | "staff" | "admin"): Promise<APIRequestContext> {
+  const context = await playwrightRequest.newContext({ baseURL: apiURL });
+  const response = await context.post("/api/auth/dev-login", { data: { email, role } });
+  expect(response.status()).toBe(200);
+  return context;
+}
+
+async function signIn(context: BrowserContext, email: string, role: "student" | "staff" | "admin") {
+  // The session cookie belongs to the host, so one sign-in covers the ticket, staff, and admin ports.
+  const response = await context.request.post(`${surfaces.ticket}/api/auth/dev-login`, { data: { email, role } });
+  expect(response.status()).toBe(200);
+}
+
+function hideDevOverlay(page: Page) {
+  return page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
+}
+
 test.describe.serial("live cafeteria journey", () => {
-  test("every API route has an initial-state contract", async ({ request }) => {
+  test("every API route has an initial-state and access contract", async ({ request }) => {
     const schemaResponse = await request.get(`${apiURL}/openapi.json`);
     expect(schemaResponse.status()).toBe(200);
     const schema = await schemaResponse.json();
@@ -46,61 +82,129 @@ test.describe.serial("live cafeteria journey", () => {
       .sort();
     expect(declaredRoutes, "Add a behavior check and update coveredRoutes when an API route changes.").toEqual(coveredRoutes);
 
-    const health = await request.get(`${apiURL}/api/health`);
-    expect(health.status()).toBe(200);
-    expect(await health.json()).toEqual({ status: "ok" });
-    const modelHealth = await request.get(`${apiURL}/health`);
-    expect(modelHealth.status()).toBe(200);
-    expect(await modelHealth.json()).toMatchObject({ ready: false, samples: 0 });
+    // Public routes.
+    expect(await (await request.get(`${apiURL}/api/health`)).json()).toEqual({ status: "ok" });
+    expect(await (await request.get(`${apiURL}/health`)).json()).toMatchObject({ ready: false, samples: 0 });
+    const config = await (await request.get(`${apiURL}/api/config`)).json();
+    expect(config.mode).toBe("live");
+    expect(config.profile.menuCategories).toEqual(["standard", "special"]);
+    const session = await (await request.get(`${apiURL}/api/auth/session`)).json();
+    expect(session).toMatchObject({ user: null, providers: { google: false, googleDevice: false, dev: true } });
+    expect(await (await request.get(`${apiURL}/api/push/config`)).json()).toEqual({ enabled: false, publicKey: "" });
 
-    const dashboard = await request.get(`${apiURL}/api/dashboard`);
-    expect(dashboard.status()).toBe(200);
-    expect(await dashboard.json()).toMatchObject({ hasData: false, waitingTickets: 0 });
-    for (const path of ["/api/plan", "/plan"]) {
-      const response = await request.get(`${apiURL}${path}`);
-      expect(response.status()).toBe(200);
-      expect(await response.json()).toMatchObject({ status: "needs-arrival-data", hours: [], shifts: [] });
+    // Signed-out requests are rejected.
+    for (const path of ["/api/dashboard", "/api/plan", "/plan", "/api/tickets/queue", "/api/simulation", "/api/admin/users"]) {
+      expect((await request.get(`${apiURL}${path}`)).status(), path).toBe(401);
     }
-    for (const path of ["/api/predict", "/predict"]) {
-      const response = await request.get(`${apiURL}${path}?occupancy=0&hour=12`);
-      expect(response.status()).toBe(503);
-      expect(await response.text()).toContain("Arrival and service readings are required");
-    }
-    const invalidPrediction = await request.get(`${apiURL}/api/predict?occupancy=-1&hour=25`);
-    expect(invalidPrediction.status()).toBe(400);
-    for (const path of ["/api/arena.csv", "/arena.csv"]) {
-      const response = await request.get(`${apiURL}${path}`);
-      expect(response.status()).toBe(200);
-      expect(response.headers()["content-type"]).toContain("text/csv");
-      expect(await response.text()).toContain("hour,arrival_rate_per_hour,mean_service_seconds");
-    }
+    expect((await request.post(`${apiURL}/api/tickets`, { data: {} })).status()).toBe(401);
+    expect((await request.post(`${apiURL}/api/observations`, { data: { arrivals: 1 } })).status()).toBe(401);
 
-    const pushConfig = await request.get(`${apiURL}/api/push/config`);
-    expect(pushConfig.status()).toBe(200);
-    expect(await pushConfig.json()).toEqual({ enabled: false, publicKey: "" });
-    const disabledSubscription = await request.post(`${apiURL}/api/tickets/${crypto.randomUUID()}/subscription`, {
-      data: { endpoint: "https://fcm.googleapis.com/fcm/send/example", keys: { p256dh: "a".repeat(40), auth: "b".repeat(16) } },
-    });
-    expect(disabledSubscription.status()).toBe(503);
+    // Google flows are unavailable without configured clients.
+    expect((await request.get(`${apiURL}/api/auth/google/login?origin=${encodeURIComponent(surfaces.ticket)}`, { maxRedirects: 0 })).status()).toBe(503);
+    expect((await request.post(`${apiURL}/api/auth/device/start`)).status()).toBe(503);
+    expect((await request.post(`${apiURL}/api/auth/device/poll`, { data: { loginId: "unknown-login-id" } })).status()).toBe(410);
+    const callback = await request.get(`${apiURL}/api/auth/google/callback?state=unknown&code=x`, { maxRedirects: 0 });
+    expect(callback.status()).toBe(302);
+    expect(callback.headers().location).toBe("/?signin=expired");
 
-    const staffQueue = await request.get(`${apiURL}/api/tickets/queue`);
-    expect(staffQueue.status()).toBe(200);
-    expect(await staffQueue.json()).toEqual({ tickets: [] });
-    expect((await request.post(`${apiURL}/api/tickets/next`)).status()).toBe(404);
-    expect((await request.get(`${apiURL}/api/tickets/not-a-ticket`)).status()).toBe(404);
-    expect((await request.post(`${apiURL}/api/tickets/not-a-ticket/cancel`)).status()).toBe(404);
-    expect((await request.post(`${apiURL}/api/tickets/not-a-ticket/complete`)).status()).toBe(404);
-    expect((await request.post(`${apiURL}/api/tickets`, { data: { menuCategory: "invalid" } })).status()).toBe(400);
+    const student = await apiAs("reader@queuebrew.test", "student");
+    const admin = await apiAs(ADMIN, "student");
+    try {
+      expect((await (await admin.get("/api/auth/session")).json()).user.role, "ADMIN_EMAILS always sign in as admin").toBe("admin");
+      expect((await (await student.get("/api/dashboard")).json())).toMatchObject({ hasData: false, waitingTickets: 0 });
+      expect((await student.get("/api/tickets/queue")).status()).toBe(403);
+      expect((await student.get("/api/plan")).status()).toBe(403);
+      expect((await student.post("/api/admin/config", { data: config.profile })).status()).toBe(403);
+
+      for (const path of ["/api/plan", "/plan"]) {
+        expect(await (await admin.get(path)).json()).toMatchObject({ status: "needs-arrival-data", hours: [], shifts: [] });
+      }
+      for (const path of ["/api/predict", "/predict"]) {
+        const response = await admin.get(`${path}?occupancy=0&hour=12`);
+        expect(response.status()).toBe(503);
+        expect(await response.text()).toContain("Arrival and service readings are required");
+      }
+      expect((await admin.get("/api/predict?occupancy=-1&hour=25")).status()).toBe(400);
+      for (const path of ["/api/arena.csv", "/arena.csv"]) {
+        const response = await admin.get(path);
+        expect(response.headers()["content-type"]).toContain("text/csv");
+        expect(await response.text()).toContain("hour,arrival_rate_per_hour,mean_service_seconds");
+      }
+      expect(await (await admin.get("/api/simulation")).json()).toEqual({ enabled: false });
+      expect((await admin.post("/api/simulation", { data: { speed: 10 } })).status()).toBe(409);
+      expect((await request.get(`${apiURL}/api/simulation/clock`, { headers: SENSOR })).status()).toBe(409);
+
+      const disabledSubscription = await student.post(`/api/tickets/${crypto.randomUUID()}/subscription`, {
+        data: { endpoint: "https://fcm.googleapis.com/fcm/send/example", expirationTime: null, keys: { p256dh: "a".repeat(40), auth: "b".repeat(16) } },
+      });
+      expect(disabledSubscription.status()).toBe(503);
+      expect(await (await admin.get("/api/tickets/queue")).json()).toEqual({ tickets: [] });
+      expect((await admin.post("/api/tickets/next")).status()).toBe(404);
+      expect((await admin.get("/api/tickets/not-a-ticket")).status()).toBe(404);
+      expect((await admin.post("/api/tickets/not-a-ticket/cancel")).status()).toBe(404);
+      expect((await admin.post("/api/tickets/not-a-ticket/complete")).status()).toBe(404);
+      expect((await student.post("/api/tickets", { data: { menuCategory: "invalid" } })).status()).toBe(400);
+
+      const invalidProfile = await admin.post("/api/admin/config", { data: { ...config.profile, closeHour: config.profile.openHour } });
+      expect(invalidProfile.status()).toBe(400);
+      expect(await invalidProfile.text()).toContain("Closing hour must be after opening hour");
+
+      const users = await (await admin.get("/api/admin/users")).json();
+      expect(users.bootstrapAdmins).toEqual([ADMIN]);
+      expect(users.users.map((user: { email: string }) => user.email)).toEqual(expect.arrayContaining([ADMIN, "reader@queuebrew.test"]));
+      expect((await admin.post("/api/admin/users", { data: { email: ADMIN, role: "staff" } })).status()).toBe(409);
+
+      expect((await student.post("/api/auth/logout")).status()).toBe(200);
+      expect((await (await student.get("/api/auth/session")).json()).user).toBeNull();
+      expect((await student.get("/api/dashboard")).status()).toBe(401);
+    } finally {
+      await Promise.all([student.dispose(), admin.dispose()]);
+    }
   });
 
-  test("dashboard navigation and demo mode stay separate from live data", async ({ browser, request }, testInfo) => {
-    expect(discoverPages(resolve(__dirname, "../app")).sort(), "Add a browser journey when a frontend page changes.").toEqual(coveredPages);
-    const context = await browser.newContext({ viewport: { width: 1440, height: 1100 } });
+  test("each surface lists its pages and asks for sign-in before showing data", async ({ browser }) => {
+    for (const app of Object.keys(surfaces) as (keyof typeof surfaces)[]) {
+      expect(discoverPages(resolve(__dirname, `../../apps/${app}/app`)).sort(), `Add a browser journey when an ${app} page changes.`)
+        .toEqual([...coveredPages[app]].sort());
+    }
+    const context = await browser.newContext();
     try {
       const page = await context.newPage();
-      await page.goto("/");
+      for (const url of [surfaces.ticket, surfaces.staff, surfaces.admin]) {
+        await page.goto(url);
+        await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+        await expect(page.getByText("Development sign-in")).toBeVisible();
+        await expect(page.getByText("Google sign-in is not configured on this server.")).toBeVisible();
+      }
+      await page.goto(surfaces.ticket);
+      await page.getByLabel("Email").fill("walk-in@queuebrew.test");
+      await page.getByRole("button", { name: "Sign in for development" }).click();
+      await expect(page.getByRole("heading", { name: "Your place in line." })).toBeVisible();
+      await expect(page.getByText("Student", { exact: true })).toBeVisible();
+
+      await page.goto(surfaces.staff);
+      await expect(page.getByRole("heading", { name: "No access" })).toBeVisible();
+      await page.goto(surfaces.admin);
+      await expect(page.getByRole("heading", { name: "No access" })).toBeVisible();
+      await page.getByRole("button", { name: "Sign in with another account" }).click();
+      await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+      await page.goto(surfaces.ticket);
+      await expect(page.getByRole("heading", { name: "Sign in" }), "signing out covers every port on the host").toBeVisible();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("admin dashboard navigation and demo mode stay separate from live data", async ({ browser }, testInfo) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1100 } });
+    try {
+      await signIn(context, ADMIN, "admin");
+      const page = await context.newPage();
+      await page.goto(surfaces.admin);
       await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+      await expect(page.getByText("Live", { exact: true })).toBeVisible();
       await expect(page.getByText("Waiting for live sensor readings.", { exact: false })).toBeVisible();
+      await expect(page.locator("body")).not.toContainText("—");
       await page.getByRole("button", { name: "Settings" }).click();
       const demoSwitch = page.getByRole("switch", { name: "Enable demo mode" });
       await expect(demoSwitch).toHaveAttribute("aria-checked", "false");
@@ -109,10 +213,11 @@ test.describe.serial("live cafeteria journey", () => {
       await page.getByRole("button", { name: "Dashboard", exact: true }).click();
       await expect(page.getByText("Demo mode", { exact: true })).toBeVisible();
       const monthlyBreakdown = await page.getByRole("region", { name: "Service period occupancy over the last 30 days" }).innerText();
+      expect(monthlyBreakdown).toContain("Peak");
       const monthlyChart = await page.getByRole("img", { name: "Peak queue length over the last 30 days" }).locator("path").getAttribute("d");
       const currentQueue = page.locator("section").filter({ has: page.getByText("Current queue", { exact: true }) }).locator("strong");
       const currentCount = await currentQueue.innerText();
-      await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
+      await hideDevOverlay(page);
       await page.screenshot({ path: testInfo.outputPath("dashboard-demo-30.png"), fullPage: true });
       await page.getByRole("button", { name: "Dashboard date range" }).click();
       await page.getByRole("menuitemradio", { name: "Last 7 days" }).click();
@@ -122,164 +227,241 @@ test.describe.serial("live cafeteria journey", () => {
       expect(weeklyChart).not.toBe(monthlyChart);
       await expect(currentQueue).toHaveText(currentCount);
       await page.screenshot({ path: testInfo.outputPath("dashboard-demo-7.png"), fullPage: true });
-      await page.getByRole("button", { name: "Dashboard date range" }).click();
-      await page.getByRole("menuitemradio", { name: "Last 30 days" }).click();
-      await expect.poll(() => page.getByRole("region", { name: "Service period occupancy over the last 30 days" }).innerText()).toBe(monthlyBreakdown);
+      await page.getByRole("button", { name: "Patterns" }).click();
+      await expect(page.getByRole("heading", { name: "Historical occupancy" })).toBeVisible();
+      await expect(page.getByText("11:00", { exact: true })).toBeVisible();
       await page.reload();
       await expect(page.getByText("Demo mode", { exact: true })).toBeVisible();
-      expect((await (await request.get(`${apiURL}/api/dashboard`)).json()).hasData).toBe(false);
+      expect((await (await context.request.get(`${surfaces.admin}/api/dashboard`)).json()).hasData).toBe(false);
       await page.getByRole("button", { name: "Settings" }).click();
       await page.getByRole("switch", { name: "Enable demo mode" }).click();
       await page.getByRole("button", { name: "Dashboard", exact: true }).click();
       await expect(page.getByText("Waiting for live sensor readings.", { exact: false })).toBeVisible();
       await page.getByRole("link", { name: "Get a queue ticket" }).click();
       await expect(page.getByRole("heading", { name: "Your place in line." })).toBeVisible();
+      await page.goto(`${surfaces.admin}/staff`);
+      await expect(page.getByRole("heading", { name: "Staff console" })).toBeVisible();
     } finally {
       await context.close();
     }
   });
 
-  test("students join, staff call without a key, and a student cancels on mobile", async ({ browser, request }) => {
+  test("students join, staff call and complete, and a student cancels on mobile", async ({ browser }) => {
     const first = await browser.newContext();
     const second = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const staff = await browser.newContext();
+    const observer = await apiAs(ADMIN, "admin");
     try {
+      await signIn(first, "first@queuebrew.test", "student");
+      await signIn(second, "second@queuebrew.test", "student");
+      await signIn(staff, "server@queuebrew.test", "staff");
       const firstPage = await first.newPage();
       const secondPage = await second.newPage();
       const staffPage = await staff.newPage();
 
-      await firstPage.goto("/ticket");
+      await firstPage.goto(surfaces.ticket);
       await expect(firstPage.getByText("Sensor count unavailable.", { exact: false })).toBeVisible();
       await firstPage.getByRole("button", { name: "Take a ticket" }).click();
       await expect(firstPage.locator("[data-status='waiting']")).toHaveText("0 ahead of you");
       const firstID = new URL(firstPage.url()).searchParams.get("id");
       expect(firstID).toMatch(/^[0-9a-f-]{36}$/);
-      const firstTicket = await (await request.get(`${apiURL}/api/tickets/${firstID}`)).json();
+      const firstTicket = await (await observer.get(`/api/tickets/${firstID}`)).json();
+      const repeat = await first.request.post(`${surfaces.ticket}/api/tickets`, { data: {} });
+      expect(repeat.status(), "a student holds one active ticket").toBe(200);
+      expect((await repeat.json()).id).toBe(firstID);
 
-      await secondPage.goto("/ticket");
+      await secondPage.goto(surfaces.ticket);
       await secondPage.getByLabel("Menu").selectOption("special");
       await secondPage.getByRole("button", { name: "Take a ticket" }).click();
       await expect(secondPage.locator("[data-status='waiting']")).toHaveText("1 ahead of you");
       const secondID = new URL(secondPage.url()).searchParams.get("id");
-      const secondTicket = await (await request.get(`${apiURL}/api/tickets/${secondID}`)).json();
+      const secondTicket = await (await observer.get(`/api/tickets/${secondID}`)).json();
       expect(secondTicket.number).toBe(firstTicket.number + 1);
+      expect((await second.request.get(`${surfaces.ticket}/api/tickets/${firstID}`)).status(), "students cannot read other tickets").toBe(404);
+      expect((await second.request.post(`${surfaces.ticket}/api/tickets/${firstID}/cancel`)).status()).toBe(404);
 
-      await staffPage.goto("/staff");
+      await staffPage.goto(surfaces.staff);
       await expect(staffPage.getByRole("heading", { name: "Active tickets" })).toBeVisible();
-      await expect(staffPage.getByLabel("Staff API key")).toHaveCount(0);
-      await expect(staffPage.getByRole("button", { name: "Connect", exact: true })).toHaveCount(0);
       await expect(staffPage.getByText(`#${firstTicket.number}`)).toBeVisible();
       await expect(staffPage.getByText(`#${secondTicket.number}`)).toBeVisible();
       await staffPage.reload();
-      await expect(staffPage.getByRole("heading", { name: "Active tickets" })).toBeVisible();
-      await expect(staffPage.getByText(`#${firstTicket.number}`)).toBeVisible();
       await expect(staffPage.getByText(`#${secondTicket.number}`)).toBeVisible();
 
       await staffPage.getByRole("button", { name: "Call next" }).click();
-      await expect.poll(async () => (await (await request.get(`${apiURL}/api/tickets/${firstID}`)).json()).status).toBe("called");
-      await expect.poll(async () => (await (await request.get(`${apiURL}/api/tickets/${secondID}`)).json()).status).toBe("waiting");
-      expect((await request.post(`${apiURL}/api/tickets/${firstID}/cancel`)).status()).toBe(409);
+      await expect.poll(async () => (await (await observer.get(`/api/tickets/${firstID}`)).json()).status).toBe("called");
+      await expect.poll(async () => (await (await observer.get(`/api/tickets/${secondID}`)).json()).status).toBe("waiting");
+      expect((await first.request.post(`${surfaces.ticket}/api/tickets/${firstID}/cancel`)).status()).toBe(409);
       await expect(firstPage.locator("[data-status='called']")).toHaveText("It's your turn", { timeout: 10_000 });
       await expect(secondPage.locator("[data-status='waiting']")).toHaveText("0 ahead of you", { timeout: 10_000 });
 
       await staffPage.getByRole("button", { name: "Complete" }).click();
       await expect(firstPage.locator("[data-status='completed']")).toHaveText("Service complete", { timeout: 10_000 });
-      const completed = await (await request.get(`${apiURL}/api/tickets/${firstID}`)).json();
+      const completed = await (await observer.get(`/api/tickets/${firstID}`)).json();
       expect(completed.completedAt).toBeTruthy();
-      expect((await request.post(`${apiURL}/api/tickets/${firstID}/complete`)).status()).toBe(409);
+      expect((await observer.post(`/api/tickets/${firstID}/complete`)).status()).toBe(409);
       await firstPage.reload();
       await expect(firstPage.locator("[data-status='completed']")).toBeVisible();
 
       await secondPage.getByRole("button", { name: "Cancel ticket" }).click();
       await expect(secondPage.getByRole("status")).toContainText("Ticket cancelled");
-      expect((await (await request.get(`${apiURL}/api/tickets/${secondID}`)).json()).status).toBe("cancelled");
-      await expect.poll(async () => (await (await request.get(`${apiURL}/api/dashboard`)).json()).waitingTickets).toBe(0);
+      expect((await (await observer.get(`/api/tickets/${secondID}`)).json()).status).toBe("cancelled");
+      await expect.poll(async () => (await (await observer.get("/api/dashboard")).json()).waitingTickets).toBe(0);
     } finally {
-      await Promise.all([first.close(), second.close(), staff.close()]);
+      await Promise.all([first.close(), second.close(), staff.close(), observer.dispose()]);
     }
   });
 
-  test("sensor crossings need no key, survive retries, and update the live count", async ({ page, request }) => {
+  test("sensor crossings need the sensor token, survive retries, and update the live count", async ({ browser, request }) => {
     const eventId = crypto.randomUUID();
     const crossing = { arrivals: 2, departures: 0, eventId };
-    const invalid = await request.post(`${apiURL}/api/observations`, {
-      data: { arrivals: -1 },
+    expect((await request.post(`${apiURL}/api/observations`, { data: crossing })).status()).toBe(401);
+    expect((await request.post(`${apiURL}/api/observations`, { data: crossing, headers: { "x-sensor-token": "wrong" } })).status()).toBe(401);
+    expect((await request.post(`${apiURL}/api/observations`, { data: { arrivals: -1 }, headers: SENSOR })).status()).toBe(400);
+    const simulated = await request.post(`${apiURL}/api/observations`, {
+      data: { arrivals: 1, recordedAt: new Date().toISOString() },
+      headers: SENSOR,
     });
-    expect(invalid.status()).toBe(400);
+    expect(simulated.status(), "simulated timestamps are refused in live mode").toBe(400);
 
-    const accepted = await request.post(`${apiURL}/api/observations`, { data: crossing });
+    const accepted = await request.post(`${apiURL}/api/observations`, { data: crossing, headers: SENSOR });
     expect(accepted.status()).toBe(201);
     expect((await accepted.json()).occupancy).toBe(2);
-    const retry = await request.post(`${apiURL}/api/observations`, { data: crossing });
+    const retry = await request.post(`${apiURL}/api/observations`, { data: crossing, headers: SENSOR });
     expect(retry.status()).toBe(200);
     expect(await retry.json()).toEqual({ duplicate: true });
 
-    await page.goto("/ticket");
-    await expect(page.getByText("2 people")).toBeVisible();
-    const departure = await request.post(`${apiURL}/api/observations`, {
-      data: { arrivals: 0, departures: 1, eventId: crypto.randomUUID() },
-    });
-    expect(departure.status()).toBe(201);
-    await expect(page.getByText("1 person")).toBeVisible({ timeout: 10_000 });
-    const dashboard = await (await request.get(`${apiURL}/api/dashboard`)).json();
-    expect(dashboard.occupancy).toBe(1);
-    expect(dashboard.waitingTickets).toBe(0);
-    expect(dashboard.dataSource).toBe("sensor");
-    await page.goto("/");
-    const currentQueue = page.locator("section").filter({ has: page.getByText("Current queue", { exact: true }) }).locator("strong");
-    await expect(currentQueue).toHaveText("1");
-    await expect(page.getByText("Waiting for live sensor readings.", { exact: false })).toHaveCount(0);
-  });
-
-  test("ticket and staff pages fit phone and desktop layouts and pass accessibility checks", async ({ browser }, testInfo) => {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const context = await browser.newContext();
     try {
+      await signIn(context, "counter@queuebrew.test", "student");
       const page = await context.newPage();
-      for (const route of ["/ticket", "/staff"]) {
-        await page.goto(route);
-        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-        if (route === "/staff") {
-          await expect(page.getByRole("heading", { name: "Active tickets" })).toBeVisible();
-        }
-        for (const state of route === "/staff" ? ["active"] : ["initial", "active"]) {
-          if (state === "active" && route === "/ticket") {
-            await page.getByRole("button", { name: "Take a ticket" }).click();
-            await expect(page.locator("[data-status='waiting']")).toHaveText("0 ahead of you");
-          }
-          const horizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-          expect(horizontalOverflow, `${route} ${state} should not scroll horizontally at 390px`).toBeLessThanOrEqual(1);
-          await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
-          await page.screenshot({ path: testInfo.outputPath(`${route.slice(1)}-${state}.png`), fullPage: true });
-          const results = await new AxeBuilder({ page })
-            .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
-            .analyze();
-          const violations = results.violations.map(({ id, nodes }) => ({
-            id,
-            nodes: nodes.map(({ target, any }) => ({ target, details: any.map(({ data }) => data) })),
-          }));
-          expect(violations, `${route} ${state}: ${JSON.stringify(violations, null, 2)}`).toEqual([]);
-        }
-      }
+      await page.goto(surfaces.ticket);
+      await expect(page.getByText("2 people")).toBeVisible();
+      const departure = await request.post(`${apiURL}/api/observations`, {
+        data: { arrivals: 0, departures: 1, eventId: crypto.randomUUID() },
+        headers: SENSOR,
+      });
+      expect(departure.status()).toBe(201);
+      await expect(page.getByText("1 person")).toBeVisible({ timeout: 10_000 });
+      const dashboard = await (await context.request.get(`${surfaces.ticket}/api/dashboard`)).json();
+      expect(dashboard).toMatchObject({ occupancy: 1, waitingTickets: 0, dataSource: "sensor" });
     } finally {
       await context.close();
     }
 
+    const admin = await browser.newContext();
+    try {
+      await signIn(admin, ADMIN, "admin");
+      const page = await admin.newPage();
+      await page.goto(surfaces.admin);
+      const currentQueue = page.locator("section").filter({ has: page.getByText("Current queue", { exact: true }) }).locator("strong");
+      await expect(currentQueue).toHaveText("1");
+      await expect(page.getByText("Waiting for live sensor readings.", { exact: false })).toHaveCount(0);
+    } finally {
+      await admin.close();
+    }
+  });
+
+  test("admins edit the cafeteria profile and manage roles", async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+    try {
+      await signIn(context, ADMIN, "admin");
+      const page = await context.newPage();
+      await page.goto(surfaces.admin);
+      await page.getByRole("button", { name: "Settings" }).click();
+      await expect(page.getByRole("heading", { name: "Cafeteria profile" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Simulation" })).toHaveCount(0);
+      const alert = page.getByLabel("High demand alert");
+      await alert.fill("42");
+      await page.getByLabel("Menu categories (comma separated)").fill("standard, special, Vegan Bowl");
+      await page.getByRole("button", { name: "Save profile" }).click();
+      await expect(page.getByText("Settings saved.", { exact: false })).toBeVisible();
+      const saved = await (await context.request.get(`${surfaces.admin}/api/config`)).json();
+      expect(saved.profile.occupancyAlertThreshold).toBe(42);
+      expect(saved.profile.menuCategories).toEqual(["standard", "special", "vegan-bowl"]);
+
+      await page.getByLabel("Closing hour").fill("5");
+      await page.getByRole("button", { name: "Save profile" }).click();
+      await expect(page.getByText("Closing hour must be after opening hour", { exact: false })).toBeVisible();
+      await page.getByRole("button", { name: "Discard changes" }).click();
+
+      await page.getByLabel("Add by email before first sign-in").fill("new-staff@queuebrew.test");
+      await page.getByRole("button", { name: "Save role" }).click();
+      await expect(page.getByText("new-staff@queuebrew.test is now staff.")).toBeVisible();
+      await expect(page.getByLabel("Role for new-staff@queuebrew.test")).toHaveValue("staff");
+
+      const student = await browser.newContext();
+      try {
+        await signIn(student, "vegan@queuebrew.test", "student");
+        const ticketPage = await student.newPage();
+        await ticketPage.goto(surfaces.ticket);
+        await expect(ticketPage.getByLabel("Menu").locator("option")).toHaveText(["Standard", "Special", "Vegan Bowl"]);
+      } finally {
+        await student.close();
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("ticket, staff, and sign-in pages fit phone and desktop layouts and pass accessibility checks", async ({ browser }, testInfo) => {
+    async function audit(page: Page, label: string) {
+      const horizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(horizontalOverflow, `${label} should not scroll horizontally`).toBeLessThanOrEqual(1);
+      await hideDevOverlay(page);
+      await page.screenshot({ path: testInfo.outputPath(`${label}.png`), fullPage: true });
+      const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      const violations = results.violations.map(({ id, nodes }) => ({
+        id,
+        nodes: nodes.map(({ target, any }) => ({ target, details: any.map(({ data }) => data) })),
+      }));
+      expect(violations, `${label}: ${JSON.stringify(violations, null, 2)}`).toEqual([]);
+    }
+
+    const signedOut = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    try {
+      const page = await signedOut.newPage();
+      await page.goto(surfaces.ticket);
+      await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+      await audit(page, "sign-in-mobile");
+    } finally {
+      await signedOut.close();
+    }
+
+    const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    try {
+      await signIn(mobile, "phone@queuebrew.test", "staff");
+      const page = await mobile.newPage();
+      await page.goto(surfaces.ticket);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await audit(page, "ticket-initial");
+      await page.getByRole("button", { name: "Take a ticket" }).click();
+      await expect(page.locator("[data-status='waiting']")).toHaveText("0 ahead of you");
+      await audit(page, "ticket-active");
+      await page.goto(surfaces.staff);
+      await expect(page.getByRole("heading", { name: "Active tickets" })).toBeVisible();
+      await audit(page, "staff-active");
+    } finally {
+      await mobile.close();
+    }
+
     const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
+      await signIn(desktop, ADMIN, "admin");
       const page = await desktop.newPage();
-      await page.goto("/ticket");
+      await page.goto(surfaces.ticket);
       const cards = page.locator("main section");
       await expect(cards).toHaveCount(2);
       const firstCard = await cards.nth(0).boundingBox();
       const secondCard = await cards.nth(1).boundingBox();
       expect(firstCard?.y).toBe(secondCard?.y);
-      await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
-      await page.screenshot({ path: testInfo.outputPath("ticket-desktop.png"), fullPage: true });
-      await page.goto("/staff");
+      await audit(page, "ticket-desktop");
+      await page.goto(surfaces.staff);
       await expect(page.getByRole("heading", { name: "Staff console" })).toBeVisible();
-      await expect(page.getByRole("heading", { name: "Active tickets" })).toBeVisible();
-      await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
-      await page.screenshot({ path: testInfo.outputPath("staff-desktop.png"), fullPage: true });
+      await audit(page, "staff-desktop");
+      await page.goto(surfaces.admin);
+      await page.getByRole("button", { name: "Settings" }).click();
+      await expect(page.getByRole("heading", { name: "People and roles" })).toBeVisible();
+      await audit(page, "admin-settings-desktop");
     } finally {
       await desktop.close();
     }

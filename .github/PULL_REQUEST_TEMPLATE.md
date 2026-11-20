@@ -26,8 +26,8 @@
 
 <!-- List commands and manual flows actually run. Mark non-applicable or skipped items and explain why. Do not claim remote CI or real-device validation from local checks. -->
 
-- [ ] Web type-check (`bunx tsc --noEmit` from `apps/web`)
-- [ ] Web build (`bun run build` from `apps/web`)
+- [ ] Web type-check (`bun run typecheck` from the repository root)
+- [ ] Web build (`bun run build` from the repository root)
 - [ ] Backend Ruff check and format check
 - [ ] Backend syntax and import checks
 - [ ] Relevant ticket, sensor, prediction, or notification flow checked manually

@@ -131,7 +131,7 @@
   border-radius: 21px;
   box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
 }
-.statEmpty { color: #8a919c; font-size: 18px; font-weight: 500; }
+.statEmpty { color: #5f6b7a; font-size: 18px; font-weight: 500; }
 .statValue strong {
   color: #292a2d;
   font-size: 38px;
@@ -321,7 +321,7 @@
   .statCard { border-radius: 19px; }
   .statLabel { min-height: 40px; padding: 8px 10px; font-size: 11px; }
   .statValue { min-height: 70px; padding: 12px 15px; border-radius: 15px; }
-  .statEmpty { color: #8a919c; font-size: 18px; font-weight: 500; }
+  .statEmpty { color: #5f6b7a; font-size: 18px; font-weight: 500; }
 .statValue strong { font-size: 28px; }
   .analyticsSurface { border-radius: 22px; }
   .analyticsInset { border-radius: 18px; }

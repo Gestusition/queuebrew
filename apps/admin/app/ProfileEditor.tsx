@@ -136,9 +136,9 @@ export function ProfileEditor({ profile, onSaved }: { profile: CafeteriaProfile;
         <fieldset className={styles.group}>
           <legend>Arrival pattern</legend>
           <p className={styles.hint}>Relative share of the day&apos;s customers arriving in each interval.</p>
-          <div className={styles.table} role="table" aria-label="Arrival intervals">
+          <div className={styles.table} role="group" aria-label="Arrival intervals">
             {draft.arrivalIntervals.map((interval, index) => (
-              <div className={styles.tableRow} role="row" key={index}>
+              <div className={styles.tableRow} key={index}>
                 <TextField label="Start" value={interval.start} placeholder="11:30" onChange={(value) => updateRow("arrivalIntervals", index, { start: value })} />
                 <TextField label="End" value={interval.end} placeholder="12:00" onChange={(value) => updateRow("arrivalIntervals", index, { end: value })} />
                 <NumberField label="Weight" value={interval.weight} min={0} onChange={(value) => updateRow("arrivalIntervals", index, { weight: value })} />
@@ -154,9 +154,9 @@ export function ProfileEditor({ profile, onSaved }: { profile: CafeteriaProfile;
 
         <fieldset className={styles.group}>
           <legend>Service periods</legend>
-          <div className={styles.table} role="table" aria-label="Service periods">
+          <div className={styles.table} role="group" aria-label="Service periods">
             {draft.periods.map((period, index) => (
-              <div className={styles.tableRow} role="row" key={index}>
+              <div className={styles.tableRow} key={index}>
                 <TextField label="Label" value={period.label} onChange={(value) => updateRow("periods", index, { label: value })} />
                 <NumberField label="From hour" value={period.startHour} min={0} max={23} onChange={(value) => updateRow("periods", index, { startHour: value })} />
                 <NumberField label="To hour" value={period.endHour} min={1} max={24} onChange={(value) => updateRow("periods", index, { endHour: value })} />
@@ -172,9 +172,9 @@ export function ProfileEditor({ profile, onSaved }: { profile: CafeteriaProfile;
         <fieldset className={styles.group}>
           <legend>Service stations</legend>
           <p className={styles.hint}>Customers pass the stations in this order. Service times are mean seconds per customer.</p>
-          <div className={styles.table} role="table" aria-label="Service stations">
+          <div className={styles.table} role="group" aria-label="Service stations">
             {draft.stations.map((station, index) => (
-              <div className={styles.tableRow + " " + styles.stationRow} role="row" key={index}>
+              <div className={styles.tableRow + " " + styles.stationRow} key={index}>
                 <TextField label="Id" value={station.id} onChange={(value) => updateRow("stations", index, { id: value })} />
                 <TextField label="Name" value={station.name} onChange={(value) => updateRow("stations", index, { name: value })} />
                 <NumberField label="Servers" value={station.servers} min={1} max={20} onChange={(value) => updateRow("stations", index, { servers: value })} />

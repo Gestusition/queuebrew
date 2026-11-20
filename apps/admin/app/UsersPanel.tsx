@@ -10,7 +10,6 @@ type User = { email: string; name: string; role: Role; lastLoginAt: string | nul
 export function UsersPanel() {
   const session = useSession();
   const [users, setUsers] = useState<User[]>([]);
-  const [bootstrap, setBootstrap] = useState<string[]>([]);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("staff");
   const [status, setStatus] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
@@ -20,7 +19,6 @@ export function UsersPanel() {
     if (!response.ok) return;
     const result = await response.json();
     setUsers(result.users);
-    setBootstrap(result.bootstrapAdmins);
   }, []);
 
   useEffect(() => { void load(); }, [load]);
@@ -40,9 +38,9 @@ export function UsersPanel() {
     <section className={styles.surface} aria-labelledby="users-heading">
       <div className={styles.surfaceHeading}><h2 id="users-heading">People and roles</h2><span>Google accounts that signed in</span></div>
       <div className={styles.inset}>
-        <p className={styles.hint}>Students can take tickets. Staff can also call and complete tickets. Admins can use everything here. Admins listed in ADMIN_EMAILS stay admins.</p>
+        <p className={styles.hint}>Students can take tickets. Staff can also call and complete tickets. Admins can do everything staff can and manage this page. You cannot remove your own admin role, and at least one admin always remains.</p>
         {users.map((user) => {
-          const locked = bootstrap.includes(user.email) || user.email === session?.user?.email;
+          const locked = user.email === session?.user?.email;
           return (
             <div className={styles.userRow} key={user.email}>
               <strong>{user.name || user.email}<small>{user.email}</small></strong>

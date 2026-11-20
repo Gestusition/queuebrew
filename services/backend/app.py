@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 import datamode
 import model
 import simulation
-from auth import require_admin, require_staff
+from auth import ensure_bootstrap_admins, require_admin, require_staff
 from auth import router as auth_router
 from cafeteria import Profile, get_profile, save_profile
 from config import FRONTEND_ORIGIN, RETRAIN_INTERVAL_SECONDS, validate_runtime_config
@@ -32,6 +32,7 @@ async def periodic_retraining() -> None:
 async def lifespan(_: FastAPI):
     validate_runtime_config()
     initialize_database()
+    ensure_bootstrap_admins()
     await asyncio.to_thread(model.retrain)
     await asyncio.to_thread(model.refresh_plan_cache)
     tasks = [asyncio.create_task(periodic_retraining()), asyncio.create_task(simulation.run_clock())]

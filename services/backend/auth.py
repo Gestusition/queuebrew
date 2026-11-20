@@ -136,9 +136,13 @@ def sign_in(email: str, name: str, picture: str, requested_role: Role | None = N
     now = utc_now()
     with connection() as db:
         existing = db.execute("SELECT role FROM users WHERE email = ?", (email,)).fetchone()
-        role = requested_role or (existing["role"] if existing else "student")
-        if email in ADMIN_EMAILS:
+        # Roles are managed in Admin settings; ADMIN_EMAILS only seeds the first admins.
+        if existing:
+            role = existing["role"]
+        elif email in ADMIN_EMAILS:
             role = "admin"
+        else:
+            role = requested_role or "student"
         db.execute(
             """INSERT INTO users(email, name, picture, role, created_at, last_login_at)
                VALUES (?, ?, ?, ?, ?, ?)
@@ -200,6 +204,17 @@ def prune_pending() -> None:
         del _device_logins[key]
 
 
+def ensure_bootstrap_admins() -> None:
+    """Create ADMIN_EMAILS accounts as admins once; later role changes in Admin settings stick."""
+    now = utc_now()
+    with connection() as db:
+        for email in sorted(ADMIN_EMAILS):
+            db.execute(
+                "INSERT INTO users(email, role, created_at) VALUES (?, 'admin', ?) ON CONFLICT(email) DO NOTHING",
+                (email, now),
+            )
+
+
 @router.get("/api/auth/session")
 def session(request: Request):
     return {
@@ -207,7 +222,6 @@ def session(request: Request):
         "providers": {
             "google": google_redirect_enabled(),
             "googleDevice": google_device_enabled(),
-            "dev": AUTH_DEV_LOGIN,
         },
         "redirectOrigins": PUBLIC_ORIGINS if google_redirect_enabled() else [],
     }
@@ -411,11 +425,15 @@ def list_users(_: dict = Depends(require_admin)):
 
 @router.post("/api/admin/users")
 def update_user_role(payload: RoleUpdate, admin: dict = Depends(require_admin)):
-    if payload.email in ADMIN_EMAILS and payload.role != "admin":
-        raise HTTPException(status_code=409, detail="Bootstrap admins are set by ADMIN_EMAILS")
     if payload.email == admin["email"] and payload.role != "admin":
         raise HTTPException(status_code=409, detail="You cannot remove your own admin role")
     with connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute("SELECT role FROM users WHERE email = ?", (payload.email,)).fetchone()
+        if current and current["role"] == "admin" and payload.role != "admin":
+            admins = db.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
+            if admins <= 1:
+                raise HTTPException(status_code=409, detail="Keep at least one admin")
         db.execute(
             """INSERT INTO users(email, role, created_at) VALUES (?, ?, ?)
                ON CONFLICT(email) DO UPDATE SET role = excluded.role""",

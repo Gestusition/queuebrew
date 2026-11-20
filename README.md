@@ -52,7 +52,7 @@ bun run dev
 
 No root `bun install` is required for the launcher; Docker installs web and API dependencies. Keep the command running. Compose Watch syncs app and shared-package edits into the containers, restarts the API after backend edits, and rebuilds after dependency changes. The same command runs the USB sensor bridge on the host and reloads it after Python edits. With no card attached it prints `No card detected. Waiting to plug in...` once. Stop everything with Ctrl+C; SQLite data in `data/` is preserved. `bun run dev:down` stops leftover development containers.
 
-Open [Ticket](http://localhost:3000), [Staff](http://localhost:3001), or [Admin](http://localhost:3002). Without Google credentials the sign-in page offers a development email sign-in with a role picker (see [Sign-in and roles](#sign-in-and-roles)). A new database starts empty. To present sample data, open **Admin → Settings → Enable demo mode**; demo data is generated in the browser from the cafeteria profile and never written to SQLite or used for training.
+Open [Ticket](http://localhost:3000), [Staff](http://localhost:3001), or [Admin](http://localhost:3002) and continue with Google. Sign-in needs the Google OAuth clients described in [Sign-in and roles](#sign-in-and-roles). A new database starts empty. To present sample data, open **Admin → Settings → Enable demo mode**; demo data is generated in the browser from the cafeteria profile and never written to SQLite or used for training.
 
 ## Open the apps from a phone
 
@@ -72,14 +72,14 @@ Plain HTTP on a LAN address has two browser limits: Google does not accept LAN I
 | Staff | Student access plus the staff console (call and complete tickets) and plan/prediction data |
 | Admin | Everything, including the cafeteria profile, roles, and simulation controls |
 
-Emails in `ADMIN_EMAILS` always sign in as admins. Other accounts start as students; admins promote them in **Admin → Settings → People and roles**, also before their first sign-in. `ALLOWED_EMAIL_DOMAINS` can restrict sign-in to school domains. Sessions are HttpOnly cookies valid for `SESSION_DAYS` (7 by default). Cookies are scoped to the host, so one sign-in covers all three ports.
+Emails in `ADMIN_EMAILS` are created as admins the first time the API starts; after that, roles are managed in Admin settings, including those accounts. Admins also have every staff permission. Other accounts start as students; admins promote them in **Admin → Settings → People and roles**, also before their first sign-in. `ALLOWED_EMAIL_DOMAINS` can restrict sign-in to school domains. Sessions are HttpOnly cookies valid for `SESSION_DAYS` (7 by default). Cookies are scoped to the host, so one sign-in covers all three ports.
 
 Google sign-in uses two OAuth clients from one Google Cloud project (APIs & Services → Credentials):
 
 1. **Web application** client (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`). Add every origin in `PUBLIC_ORIGINS` as an authorized redirect URI with the suffix `/api/auth/google/callback`. The development defaults are `http://localhost:3000` to `:3002` and the same ports on `127.0.0.1`.
 2. **TVs and Limited Input devices** client (`GOOGLE_DEVICE_CLIENT_ID`, `GOOGLE_DEVICE_CLIENT_SECRET`) for phones on the LAN.
 
-The OAuth consent screen needs the `openid`, `email`, and `profile` scopes; while the app is in testing, add each Google account as a test user. Development email sign-in (`AUTH_DEV_LOGIN`) is on by default outside production, is used by the automated tests, and is refused in production.
+The OAuth consent screen needs the `openid`, `email`, and `profile` scopes; while the app is in testing, add each Google account as a test user. The sign-in page offers Google only. `AUTH_DEV_LOGIN` enables an email sign-in endpoint for the automated tests; it is off by default and refused in production. Admins cannot remove their own admin role, and the last admin cannot be demoted.
 
 The bridge is a device, not a person: it sends the `SENSOR_TOKEN` shared secret in `X-Sensor-Token`. An empty token disables the check in development; production requires one of at least 24 characters.
 
@@ -118,10 +118,10 @@ Default development settings work without an `.env` file. For custom settings, c
 | --- | --- |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google web OAuth client for localhost and HTTPS origins. |
 | `GOOGLE_DEVICE_CLIENT_ID`, `GOOGLE_DEVICE_CLIENT_SECRET` | Google device-flow client for phones on the LAN. |
-| `ADMIN_EMAILS` | Comma-separated emails that are always admins. Required in production. |
+| `ADMIN_EMAILS` | Comma-separated emails created as admins on first start; manage roles in Admin settings afterwards. Required in production. |
 | `ALLOWED_EMAIL_DOMAINS` | Optional comma-separated domains allowed to sign in. |
 | `PUBLIC_ORIGINS` | Origins allowed to start the Google redirect flow; defaults to localhost and 127.0.0.1 ports 3000 to 3002. |
-| `AUTH_DEV_LOGIN` | Development email sign-in; on by default outside production, must be off in production. |
+| `AUTH_DEV_LOGIN` | Email sign-in endpoint for automated tests; off by default, refused in production. |
 | `SENSOR_TOKEN` | Shared secret between bridge and API. |
 | `SQLITE_DATA_DIR` | Host directory mounted at `/data`. |
 | `QUEUEBREW_MODE` | Initial data mode (`live` or `simulation`) before an admin changes it. |
@@ -168,7 +168,7 @@ Open [Swagger UI](http://localhost:8080/docs) on the local API for schemas. Brow
 | `GET /api/auth/session` | Current user and available sign-in methods | Public |
 | `GET /api/auth/google/login`, `GET /api/auth/google/callback` | Google redirect sign-in | Public |
 | `POST /api/auth/device/start`, `POST /api/auth/device/poll` | Google device sign-in | Public |
-| `POST /api/auth/dev-login` | Development email sign-in | Development only |
+| `POST /api/auth/dev-login` | Email sign-in for automated tests | Only with `AUTH_DEV_LOGIN` |
 | `POST /api/auth/logout` | End the session | Public |
 | `GET /api/dashboard` | Occupancy, history, and prediction | Signed in |
 | `POST /api/tickets` | Take a ticket or return the active one | Signed in |

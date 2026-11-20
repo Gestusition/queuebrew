@@ -1,14 +1,14 @@
 "use client";
 
-import { ExternalLink, LogOut } from "lucide-react";
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
+import { Coffee } from "@phosphor-icons/react";
+import { ArrowRight, ExternalLink, LogOut } from "lucide-react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { apiFetch, postJson, UNAUTHORIZED_EVENT } from "./api";
-import { AppHeader } from "./AppHeader";
 import styles from "./auth.module.css";
 
 export type Role = "student" | "staff" | "admin";
 export type SessionUser = { email: string; name: string; picture: string; role: Role };
-type Providers = { google: boolean; googleDevice: boolean; dev: boolean };
+type Providers = { google: boolean; googleDevice: boolean };
 type SessionState = {
   user: SessionUser | null;
   providers: Providers;
@@ -18,6 +18,11 @@ type SessionContextValue = SessionState & { refresh: () => Promise<void>; signOu
 
 const ROLE_RANK: Record<Role, number> = { student: 0, staff: 1, admin: 2 };
 const ROLE_LABEL: Record<Role, string> = { student: "Student", staff: "Staff", admin: "Admin" };
+const SURFACE_COPY: Record<string, string> = {
+  Ticket: "Take a ticket and follow your place in line.",
+  Staff: "Call the next ticket and record completed service.",
+  Admin: "Manage the queue, the cafeteria profile, and who has access.",
+};
 const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function useSession(): SessionContextValue | null {
@@ -26,8 +31,8 @@ export function useSession(): SessionContextValue | null {
 
 function signInMessage(): string {
   const reason = new URLSearchParams(window.location.search).get("signin");
-  if (reason === "cancelled") return "Google sign-in was cancelled.";
-  if (reason === "failed") return "Google sign-in failed. Please try again.";
+  if (reason === "cancelled") return "Google sign-in was cancelled. Please try again.";
+  if (reason === "failed") return "Google sign-in could not be completed. Please try again.";
   if (reason === "expired") return "The sign-in attempt expired. Please try again.";
   return "";
 }
@@ -37,6 +42,43 @@ function clearSignInParam() {
   if (!url.searchParams.has("signin")) return;
   url.searchParams.delete("signin");
   window.history.replaceState({}, "", url);
+}
+
+function GoogleIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+      <path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.66-.22-2.45H12v4.64h6.46a5.53 5.53 0 0 1-2.4 3.63v3h3.88c2.27-2.09 3.56-5.17 3.56-8.82Z" />
+      <path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-3c-1.08.72-2.45 1.15-4.06 1.15-3.13 0-5.78-2.11-6.72-4.95H1.27v3.1A12 12 0 0 0 12 24Z" />
+      <path fill="#FBBC05" d="M5.28 14.29a7.2 7.2 0 0 1 0-4.58v-3.1H1.27a12 12 0 0 0 0 10.78l4.01-3.1Z" />
+      <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.6 4.59 1.79l3.44-3.44A11.98 11.98 0 0 0 1.27 6.61l4.01 3.1C6.22 6.87 8.87 4.76 12 4.76Z" />
+    </svg>
+  );
+}
+
+/** Two-column account page: the form on the left and a picture island on the right. */
+function AuthLayout({ children }: { children: ReactNode }) {
+  return (
+    <main className={styles.page}>
+      <div className={styles.card}>
+        <section className={styles.formPanel} aria-label="Account access">
+          <header className={styles.header}>
+            <span className={styles.brand}>
+              <Coffee size={28} weight="bold" className={styles.brandIcon} aria-hidden="true" />
+              <span>QueueBrew</span>
+            </span>
+          </header>
+          <div className={styles.formContent}>{children}</div>
+          <p className={styles.legal}>Use the Google account registered with your cafeteria.</p>
+        </section>
+        <div className={styles.art} aria-hidden="true">
+          <div className={styles.artIsland}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img className={styles.photo} src="/auth/sign-in.webp" alt="" />
+          </div>
+        </div>
+      </div>
+    </main>
+  );
 }
 
 type DeviceLogin = { loginId: string; userCode: string; verificationUrl: string; interval: number };
@@ -56,7 +98,7 @@ function DeviceSignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
         if (!active) return;
         if (response.status === 200) { await onSignedIn(); return; }
         if (response.status !== 202) {
-          setMessage((await response.text()).trim() || "Sign-in failed.");
+          setMessage((await response.text()).trim() || "Sign-in could not be completed.");
           setLogin(null);
           return;
         }
@@ -77,7 +119,7 @@ function DeviceSignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
       if (!response.ok) throw new Error((await response.text()).trim());
       setLogin(await response.json());
     } catch (error) {
-      setMessage(error instanceof Error && error.message ? error.message : "Google sign-in could not start.");
+      setMessage(error instanceof Error && error.message ? error.message : "Google sign-in is unavailable. Please try again later.");
     } finally {
       setBusy(false);
     }
@@ -86,8 +128,8 @@ function DeviceSignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
   if (!login) {
     return (
       <>
-        <button type="button" className={styles.googleButton} disabled={busy} onClick={() => void start()}>
-          <GoogleMark /> {busy ? "Starting..." : "Sign in with Google"}
+        <button type="button" className={styles.google} disabled={busy} onClick={() => void start()}>
+          <GoogleIcon /> {busy ? "Please wait..." : "Continue with Google"}
         </button>
         {message && <p className={styles.error} role="alert">{message}</p>}
       </>
@@ -95,104 +137,54 @@ function DeviceSignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
   }
   return (
     <div className={styles.device} aria-live="polite">
-      <p>Open Google, choose your account, and enter this code:</p>
+      <p>Open Google on this phone, choose your account, and enter this code:</p>
       <strong className={styles.code}>{login.userCode}</strong>
+      <a className={styles.submit} href={login.verificationUrl} target="_blank" rel="noreferrer">
+        Open google.com/device <ExternalLink size={16} aria-hidden="true" />
+      </a>
       <div className={styles.deviceActions}>
-        <a className={styles.googleButton} href={login.verificationUrl} target="_blank" rel="noreferrer">
-          Open google.com/device <ExternalLink size={15} aria-hidden="true" />
-        </a>
         <button type="button" className={styles.linkButton} onClick={() => void navigator.clipboard?.writeText(login.userCode)}>Copy code</button>
+        <button type="button" className={styles.linkButton} onClick={() => setLogin(null)}>Cancel</button>
       </div>
-      <p className={styles.hint}>This page signs you in automatically after you approve. Waiting for Google...</p>
-      <button type="button" className={styles.linkButton} onClick={() => setLogin(null)}>Cancel</button>
+      <p className={styles.hint}>You will be signed in here automatically after you approve.</p>
     </div>
   );
 }
 
-function GoogleMark() {
-  return (
-    <svg width="17" height="17" viewBox="0 0 48 48" aria-hidden="true">
-      <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" />
-      <path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
-      <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z" />
-      <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z" />
-    </svg>
-  );
-}
-
-function DevSignIn({ defaultRole, onSignedIn }: { defaultRole: Role; onSignedIn: () => Promise<void> }) {
-  const [email, setEmail] = useState("");
-  const [role, setRole] = useState<Role>(defaultRole);
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setMessage("");
-    try {
-      const response = await postJson("/api/auth/dev-login", { email, role });
-      if (!response.ok) throw new Error((await response.text()).trim());
-      await onSignedIn();
-    } catch (error) {
-      setMessage(error instanceof Error && error.message ? error.message : "Sign-in failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form className={styles.devForm} onSubmit={(event) => void submit(event)}>
-      <p className={styles.devTitle}>Development sign-in</p>
-      <label htmlFor="dev-email">Email</label>
-      <input id="dev-email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@example.com" />
-      <label htmlFor="dev-role">Role</label>
-      <select id="dev-role" value={role} onChange={(event) => setRole(event.target.value as Role)}>
-        <option value="student">Student</option>
-        <option value="staff">Staff</option>
-        <option value="admin">Admin</option>
-      </select>
-      <button type="submit" className={styles.secondaryButton} disabled={busy}>{busy ? "Signing in..." : "Sign in for development"}</button>
-      <p className={styles.hint}>Available only while AUTH_DEV_LOGIN is on. Production uses Google only.</p>
-      {message && <p className={styles.error} role="alert">{message}</p>}
-    </form>
-  );
-}
-
-function SignInScreen({ surface, role, state, refresh }: { surface: string; role: Role; state: SessionState; refresh: () => Promise<void> }) {
+function SignInScreen({ surface, state, refresh }: { surface: string; state: SessionState; refresh: () => Promise<void> }) {
   const [message] = useState(signInMessage);
   const [origin, setOrigin] = useState("");
-  useEffect(() => { setOrigin(window.location.origin); clearSignInParam(); }, []);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    setOrigin(window.location.origin);
+    clearSignInParam();
+    heading.current?.focus({ preventScroll: true });
+  }, []);
   const redirectAllowed = state.providers.google && state.redirectOrigins.includes(origin);
-  const noGoogle = !redirectAllowed && !state.providers.googleDevice;
   const next = typeof window === "undefined" ? "/" : window.location.pathname + window.location.search;
 
   return (
-    <div className={styles.page}>
-      <AppHeader surface={surface} />
-      <main className={styles.main}>
-        <section className={styles.card} aria-labelledby="sign-in-heading">
-          <h1 id="sign-in-heading">Sign in</h1>
-          <p className={styles.lead}>Use your Google account to open the {surface.toLowerCase()} {role === "student" ? "page" : "console"}.</p>
-          {message && <p className={styles.error} role="alert">{message}</p>}
-          {redirectAllowed && (
-            <a className={styles.googleButton}
-              href={`/api/auth/google/login?origin=${encodeURIComponent(origin)}&next=${encodeURIComponent(next)}`}>
-              <GoogleMark /> Continue with Google
-            </a>
-          )}
-          {!redirectAllowed && state.providers.googleDevice && <DeviceSignIn onSignedIn={refresh} />}
-          {noGoogle && (
-            <p className={styles.hint}>
-              {state.providers.google
-                ? "Google redirect sign-in works on localhost or HTTPS addresses. Configure Google device sign-in to sign in from a phone on the local network."
-                : "Google sign-in is not configured on this server."}
-            </p>
-          )}
-          {state.providers.dev && <DevSignIn defaultRole={role} onSignedIn={refresh} />}
-        </section>
-      </main>
-    </div>
+    <AuthLayout>
+      <div className={styles.intro}>
+        <h1 ref={heading} tabIndex={-1}>Sign in to QueueBrew</h1>
+        <p>{SURFACE_COPY[surface] ?? "Welcome back."}</p>
+      </div>
+      {message && <p className={styles.error} role="alert">{message}</p>}
+      {redirectAllowed ? (
+        <a className={styles.google}
+          href={`/api/auth/google/login?origin=${encodeURIComponent(origin)}&next=${encodeURIComponent(next)}`}>
+          <GoogleIcon /> Continue with Google
+        </a>
+      ) : state.providers.googleDevice ? (
+        <DeviceSignIn onSignedIn={refresh} />
+      ) : (
+        <p className={styles.message} role="status">
+          {state.providers.google
+            ? "Google sign-in is not available at this address. Open QueueBrew from its registered address."
+            : "Google sign-in is not configured on this server yet."}
+        </p>
+      )}
+    </AuthLayout>
   );
 }
 
@@ -230,27 +222,25 @@ export function AuthGate({ role, surface, children }: { role: Role; surface: str
 
   if (!state) {
     return (
-      <div className={styles.page}>
-        <AppHeader surface={surface} />
-        <main className={styles.main}><p className={styles.lead} role="status">{failed ? "The server is unavailable. Retrying..." : "Loading..."}</p></main>
-      </div>
+      <AuthLayout>
+        <p className={styles.hint} role="status">{failed ? "QueueBrew is unavailable. Retrying..." : "Loading..."}</p>
+      </AuthLayout>
     );
   }
-  if (!state.user) return <SignInScreen surface={surface} role={role} state={state} refresh={refresh} />;
+  if (!state.user) return <SignInScreen surface={surface} state={state} refresh={refresh} />;
   const value: SessionContextValue = { ...state, refresh, signOut };
   if (ROLE_RANK[state.user.role] < ROLE_RANK[role]) {
     return (
       <SessionContext.Provider value={value}>
-        <div className={styles.page}>
-          <AppHeader surface={surface} />
-          <main className={styles.main}>
-            <section className={styles.card}>
-              <h1>No access</h1>
-              <p className={styles.lead}>{state.user.email} is signed in as {ROLE_LABEL[state.user.role].toLowerCase()}. This page needs {ROLE_LABEL[role].toLowerCase()} access. Ask an admin to change your role.</p>
-              <button type="button" className={styles.secondaryButton} onClick={() => void signOut()}>Sign in with another account</button>
-            </section>
-          </main>
-        </div>
+        <AuthLayout>
+          <div className={styles.intro}>
+            <h1>No access</h1>
+            <p>{state.user.email} is signed in as {ROLE_LABEL[state.user.role].toLowerCase()}. This page needs {ROLE_LABEL[role].toLowerCase()} access. Ask an admin to change your role.</p>
+          </div>
+          <button type="button" className={styles.submit} onClick={() => void signOut()}>
+            Sign in with another account <ArrowRight size={16} aria-hidden="true" />
+          </button>
+        </AuthLayout>
       </SessionContext.Provider>
     );
   }

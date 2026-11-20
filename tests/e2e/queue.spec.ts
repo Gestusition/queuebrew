@@ -89,7 +89,7 @@ test.describe.serial("live cafeteria journey", () => {
     expect(config.mode).toBe("live");
     expect(config.profile.menuCategories).toEqual(["standard", "special"]);
     const session = await (await request.get(`${apiURL}/api/auth/session`)).json();
-    expect(session).toMatchObject({ user: null, providers: { google: false, googleDevice: false, dev: true } });
+    expect(session).toMatchObject({ user: null, providers: { google: false, googleDevice: false } });
     expect(await (await request.get(`${apiURL}/api/push/config`)).json()).toEqual({ enabled: false, publicKey: "" });
 
     // Signed-out requests are rejected.
@@ -152,7 +152,20 @@ test.describe.serial("live cafeteria journey", () => {
       const users = await (await admin.get("/api/admin/users")).json();
       expect(users.bootstrapAdmins).toEqual([ADMIN]);
       expect(users.users.map((user: { email: string }) => user.email)).toEqual(expect.arrayContaining([ADMIN, "reader@queuebrew.test"]));
-      expect((await admin.post("/api/admin/users", { data: { email: ADMIN, role: "staff" } })).status()).toBe(409);
+      expect((await admin.post("/api/admin/users", { data: { email: ADMIN, role: "staff" } })).status(), "admins keep their own role").toBe(409);
+      // Admin accounts, including ADMIN_EMAILS ones, are managed here rather than pinned by configuration.
+      expect((await admin.post("/api/admin/users", { data: { email: "deputy@queuebrew.test", role: "admin" } })).status()).toBe(200);
+      const deputy = await apiAs("deputy@queuebrew.test", "student");
+      try {
+        expect((await (await deputy.get("/api/auth/session")).json()).user.role).toBe("admin");
+        expect((await deputy.post("/api/admin/users", { data: { email: ADMIN, role: "staff" } })).status()).toBe(200);
+        expect((await (await admin.get("/api/auth/session")).json()).user.role).toBe("staff");
+        expect((await deputy.post("/api/admin/users", { data: { email: ADMIN, role: "admin" } })).status()).toBe(200);
+        expect((await admin.post("/api/admin/users", { data: { email: "deputy@queuebrew.test", role: "student" } })).status()).toBe(200);
+        expect((await deputy.get("/api/admin/users")).status()).toBe(403);
+      } finally {
+        await deputy.dispose();
+      }
 
       expect((await student.post("/api/auth/logout")).status()).toBe(200);
       expect((await (await student.get("/api/auth/session")).json()).user).toBeNull();
@@ -172,13 +185,13 @@ test.describe.serial("live cafeteria journey", () => {
       const page = await context.newPage();
       for (const url of [surfaces.ticket, surfaces.staff, surfaces.admin]) {
         await page.goto(url);
-        await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-        await expect(page.getByText("Development sign-in")).toBeVisible();
-        await expect(page.getByText("Google sign-in is not configured on this server.")).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Sign in to QueueBrew" })).toBeVisible();
+        await expect(page.getByText("Google sign-in is not configured on this server yet.")).toBeVisible();
+        await expect(page.locator("body"), "the sign-in page offers only Google").not.toContainText(/development|password/i);
+        await expect(page.getByRole("textbox")).toHaveCount(0);
       }
+      await signIn(context, "walk-in@queuebrew.test", "student");
       await page.goto(surfaces.ticket);
-      await page.getByLabel("Email").fill("walk-in@queuebrew.test");
-      await page.getByRole("button", { name: "Sign in for development" }).click();
       await expect(page.getByRole("heading", { name: "Your place in line." })).toBeVisible();
       await expect(page.getByText("Student", { exact: true })).toBeVisible();
 
@@ -487,7 +500,7 @@ test.describe.serial("live cafeteria journey", () => {
       expect(violations, `${label}: ${JSON.stringify(violations, null, 2)}`).toEqual([]);
     }
 
-    const signedOut = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const signedOut = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     try {
       const page = await signedOut.newPage();
       await page.goto(surfaces.ticket);
@@ -497,7 +510,7 @@ test.describe.serial("live cafeteria journey", () => {
       await signedOut.close();
     }
 
-    const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const mobile = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     try {
       await signIn(mobile, "phone@queuebrew.test", "staff");
       const page = await mobile.newPage();
@@ -514,7 +527,7 @@ test.describe.serial("live cafeteria journey", () => {
       await mobile.close();
     }
 
-    const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const desktop = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
     try {
       await signIn(desktop, ADMIN, "admin");
       const page = await desktop.newPage();

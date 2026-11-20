@@ -43,7 +43,8 @@ GOOGLE_DEVICE_CLIENT_ID = os.getenv("GOOGLE_DEVICE_CLIENT_ID", "").strip()
 GOOGLE_DEVICE_CLIENT_SECRET = os.getenv("GOOGLE_DEVICE_CLIENT_SECRET", "").strip()
 ADMIN_EMAILS = {email.lower() for email in env_list("ADMIN_EMAILS")}
 ALLOWED_EMAIL_DOMAINS = {domain.lower().lstrip("@") for domain in env_list("ALLOWED_EMAIL_DOMAINS")}
-AUTH_DEV_LOGIN = env_flag("AUTH_DEV_LOGIN", APP_ENV != "production")
+# Email sign-in without Google, for automated tests only. Off unless explicitly enabled.
+AUTH_DEV_LOGIN = env_flag("AUTH_DEV_LOGIN", False)
 SENSOR_TOKEN = os.getenv("SENSOR_TOKEN", "").strip()
 # Browser origins allowed to start the Google redirect flow (Google rejects LAN IP redirect URIs).
 PUBLIC_ORIGINS = env_list(

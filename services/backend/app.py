@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 
 import model
 from cafeteria import Profile, get_profile, save_profile
-from config import FRONTEND_ORIGIN, RETRAIN_INTERVAL_SECONDS, validate_runtime_config
+from config import DATA_MODE, FRONTEND_ORIGIN, RETRAIN_INTERVAL_SECONDS, validate_runtime_config
 from database import initialize_database
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -96,7 +96,7 @@ def model_health():
 
 @app.get("/api/config")
 def cafeteria_config():
-    return {"profile": get_profile().model_dump()}
+    return {"profile": get_profile().model_dump(), "mode": DATA_MODE}
 
 
 @app.post("/api/admin/config")
@@ -104,7 +104,7 @@ async def update_cafeteria_config(profile: Profile):
     saved = save_profile(profile, None)
     await asyncio.to_thread(model.retrain)
     await asyncio.to_thread(model.refresh_plan_cache)
-    return {"profile": saved.model_dump()}
+    return {"profile": saved.model_dump(), "mode": DATA_MODE}
 
 
 @app.get("/api/predict")

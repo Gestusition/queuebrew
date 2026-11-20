@@ -17,26 +17,92 @@ services:
         - action: rebuild
           path: ./services/backend/Dockerfile
 
-  web:
+  ticket:
     develop:
       watch:
         - action: sync
-          path: ./apps/web
-          target: /app
+          path: ./apps/ticket
+          target: /app/apps/ticket
           initial_sync: true
           ignore:
+            - node_modules/
+            - .next/
             - package.json
-            - bun.lock
-            - Dockerfile
             - next.config.ts
             - .env
             - .env.*
+        - action: sync
+          path: ./packages/shared/src
+          target: /app/packages/shared/src
+          initial_sync: true
         - action: sync+restart
-          path: ./apps/web/next.config.ts
-          target: /app/next.config.ts
+          path: ./apps/ticket/next.config.ts
+          target: /app/apps/ticket/next.config.ts
         - action: rebuild
-          path: ./apps/web/package.json
+          path: ./apps/ticket/package.json
         - action: rebuild
-          path: ./apps/web/bun.lock
+          path: ./packages/shared/package.json
         - action: rebuild
-          path: ./apps/web/Dockerfile
+          path: ./bun.lock
+        - action: rebuild
+          path: ./apps/Dockerfile
+
+  staff:
+    develop:
+      watch:
+        - action: sync
+          path: ./apps/staff
+          target: /app/apps/staff
+          initial_sync: true
+          ignore:
+            - node_modules/
+            - .next/
+            - package.json
+            - next.config.ts
+            - .env
+            - .env.*
+        - action: sync
+          path: ./packages/shared/src
+          target: /app/packages/shared/src
+          initial_sync: true
+        - action: sync+restart
+          path: ./apps/staff/next.config.ts
+          target: /app/apps/staff/next.config.ts
+        - action: rebuild
+          path: ./apps/staff/package.json
+        - action: rebuild
+          path: ./packages/shared/package.json
+        - action: rebuild
+          path: ./bun.lock
+        - action: rebuild
+          path: ./apps/Dockerfile
+
+  admin:
+    develop:
+      watch:
+        - action: sync
+          path: ./apps/admin
+          target: /app/apps/admin
+          initial_sync: true
+          ignore:
+            - node_modules/
+            - .next/
+            - package.json
+            - next.config.ts
+            - .env
+            - .env.*
+        - action: sync
+          path: ./packages/shared/src
+          target: /app/packages/shared/src
+          initial_sync: true
+        - action: sync+restart
+          path: ./apps/admin/next.config.ts
+          target: /app/apps/admin/next.config.ts
+        - action: rebuild
+          path: ./apps/admin/package.json
+        - action: rebuild
+          path: ./packages/shared/package.json
+        - action: rebuild
+          path: ./bun.lock
+        - action: rebuild
+          path: ./apps/Dockerfile

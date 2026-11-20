@@ -1,0 +1,17 @@
+{
+  "name": "QueueBrew Staff",
+  "short_name": "QB Staff",
+  "description": "Call and complete cafeteria queue tickets.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#3563e9",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

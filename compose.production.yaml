@@ -1,5 +1,9 @@
 name: queuebrew-prod
 
+x-web-production: &web-production
+  environment:
+    NODE_ENV: production
+
 services:
   api:
     environment:
@@ -11,12 +15,26 @@ services:
       VAPID_SUBJECT: ${VAPID_SUBJECT:?Set VAPID_SUBJECT in .env.production}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:?Set FRONTEND_ORIGIN in .env.production}
 
-  web:
+  ticket:
+    <<: *web-production
     build:
-      context: ./apps/web
+      context: .
+      dockerfile: apps/Dockerfile
       target: production
-      args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set NEXT_PUBLIC_API_URL in .env.production}
-    environment:
-      NODE_ENV: production
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set NEXT_PUBLIC_API_URL in .env.production}
+      args: { APP: ticket }
+
+  staff:
+    <<: *web-production
+    build:
+      context: .
+      dockerfile: apps/Dockerfile
+      target: production
+      args: { APP: staff }
+
+  admin:
+    <<: *web-production
+    build:
+      context: .
+      dockerfile: apps/Dockerfile
+      target: production
+      args: { APP: admin }

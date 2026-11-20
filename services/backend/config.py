@@ -12,6 +12,9 @@ VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "")
 VAPID_SUBJECT = os.getenv("VAPID_SUBJECT", "admin@queuebrew.local")
 FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
 APP_ENV = os.getenv("APP_ENV", "development")
+DATA_MODE = os.getenv("QUEUEBREW_MODE", "live").strip().lower() or "live"
+if DATA_MODE not in ("live", "simulation"):
+    raise RuntimeError("QUEUEBREW_MODE must be live or simulation")
 
 
 def env_int(name: str, default: int, minimum: int, maximum: int) -> int:

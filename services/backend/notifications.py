@@ -90,6 +90,8 @@ class SubscriptionKeys(BaseModel):
 class SubscriptionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     endpoint: str = Field(max_length=2048)
+    # PushSubscription.toJSON() always includes expirationTime (usually null).
+    expirationTime: float | None = None
     keys: SubscriptionKeys
 
 

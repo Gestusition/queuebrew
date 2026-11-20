@@ -30,10 +30,11 @@ def stop_process(process: subprocess.Popen) -> None:
         process.wait()
 
 
-def watch_bridge(entrypoint: Path, stop: Event | None = None) -> None:
+def watch_bridge(entrypoint: Path, stop: Event | None = None, args: list[str] | None = None) -> None:
     stop = stop or Event()
+    command = [sys.executable, "-u", str(entrypoint), *(args or [])]
     versions = source_versions(entrypoint.parent)
-    process = subprocess.Popen([sys.executable, "-u", str(entrypoint)])
+    process = subprocess.Popen(command)
     try:
         while not stop.wait(0.25):
             updated = source_versions(entrypoint.parent)
@@ -45,13 +46,13 @@ def watch_bridge(entrypoint: Path, stop: Event | None = None) -> None:
             versions = source_versions(entrypoint.parent)
             stop_process(process)
             print("Bridge source changed; restarting.", flush=True)
-            process = subprocess.Popen([sys.executable, "-u", str(entrypoint)])
+            process = subprocess.Popen(command)
     finally:
         stop_process(process)
 
 
 if __name__ == "__main__":
     try:
-        watch_bridge(Path(__file__).with_name("bridge.py"))
+        watch_bridge(Path(__file__).with_name("bridge.py"), args=sys.argv[1:])
     except KeyboardInterrupt:
         pass

@@ -1,0 +1,15 @@
+**/node_modules
+**/.next
+**/*.tsbuildinfo
+**/test-results
+**/playwright-report
+.git
+.env
+.env.*
+data
+data-*
+work
+services
+hardware
+docs
+tests

@@ -33,6 +33,7 @@ export type PlanHour = {
 export type Plan = {
   status: string;
   serviceSecondsMean: number | null;
+  serviceSource?: "measured" | "profile";
   maxServers?: number;
   hours: PlanHour[];
   shifts: { startHour: number; endHour: number; staff: number }[];

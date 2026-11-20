@@ -7,7 +7,7 @@ from threading import Lock
 import clock
 import datamode
 from cafeteria import get_profile
-from config import BOOSTING_MIN_SAMPLES, HISTORY_DAYS, MIN_TRAINING_SAMPLES
+from config import BOOSTING_MIN_SAMPLES, HISTORY_DAYS, MIN_SERVICE_SAMPLES, MIN_TRAINING_SAMPLES
 from database import connection
 from queue_model import recommend_servers
 from sklearn.ensemble import HistGradientBoostingRegressor
@@ -98,6 +98,29 @@ def retrain() -> None:
         model_categories = categories
 
 
+def profile_service_seconds(profile) -> float:
+    """Mean service time of the bottleneck station, mixing wet and dry dishes by the profile's share."""
+    return max(
+        station.serviceSeconds
+        if station.wetServiceSeconds is None
+        else station.serviceSeconds * (1 - profile.wetShare) + station.wetServiceSeconds * profile.wetShare
+        for station in profile.stations
+    )
+
+
+def bottleneck_seconds_per_customer(profile) -> float:
+    """Seconds per customer at the slowest station given its configured server count."""
+    return max(
+        (
+            station.serviceSeconds
+            if station.wetServiceSeconds is None
+            else station.serviceSeconds * (1 - profile.wetShare) + station.wetServiceSeconds * profile.wetShare
+        )
+        / station.servers
+        for station in profile.stations
+    )
+
+
 def capacity_plan() -> dict:
     profile = get_profile()
     local_time = profile.zone
@@ -130,12 +153,21 @@ def capacity_plan() -> dict:
         (parse_time(row["completed_at"]) - parse_time(row["called_at"])).total_seconds() for row in completed_tickets
     )
     seconds = [value for value in seconds if 0 < value <= 3600]
-    service_mean = sum(seconds) / len(seconds) if seconds else None
+    service_mean = sum(seconds) / len(seconds) if len(seconds) >= MIN_SERVICE_SAMPLES else None
+    service_source = "measured"
+    if service_mean is None:
+        # Until enough service times are measured, plan with the slowest station's configured mean.
+        service_mean = profile_service_seconds(profile)
+        service_source = "profile"
 
     if not arrivals:
-        return {"status": "needs-arrival-data", "serviceSecondsMean": service_mean, "hours": [], "shifts": []}
-    if service_mean is None:
-        return {"status": "needs-service-data", "serviceSecondsMean": None, "hours": [], "shifts": []}
+        return {
+            "status": "needs-arrival-data",
+            "serviceSecondsMean": round(service_mean, 2),
+            "serviceSource": service_source,
+            "hours": [],
+            "shifts": [],
+        }
     service_per_hour = 3600 / service_mean
     hours = [
         recommend_servers(
@@ -161,6 +193,7 @@ def capacity_plan() -> dict:
     return {
         "status": "ready",
         "serviceSecondsMean": round(service_mean, 2),
+        "serviceSource": service_source,
         "targetWaitMinutes": profile.targetWaitMinutes,
         "maxServers": profile.maxServers,
         "hours": hours,
@@ -193,15 +226,20 @@ def prediction(occupancy: int, hour: int, day_of_week: int | None = None, menu_c
     plan = get_plan()
     staffing = next((row for row in plan["hours"] if row["hour"] == hour), None)
     if estimator is None:
-        if staffing is None or staffing["analyticalWaitMinutes"] is None:
+        analytical = staffing["analyticalWaitMinutes"] if staffing else None
+        if analytical is None and occupancy <= 0:
             return None
+        # Steady-state M/M/c ignores a backlog that has already formed, so also clear the people
+        # in line at the bottleneck station's current service rate and report the larger wait.
+        backlog = occupancy * bottleneck_seconds_per_customer(get_profile()) / 60
+        wait = max(analytical or 0.0, backlog)
         return {
-            "waitMinutes": staffing["analyticalWaitMinutes"],
-            "recommendedStaff": staffing["recommendedStaff"],
+            "waitMinutes": round(min(wait, 180), 1),
+            "recommendedStaff": staffing["recommendedStaff"] if staffing else None,
             "validationMae": None,
             "trainingSamples": samples,
             "trainedAt": None,
-            "algorithm": "M/M/c",
+            "algorithm": "Queue backlog" if backlog >= (analytical or 0.0) else "M/M/c",
         }
     local_now = clock.now().astimezone(get_profile().zone)
     day = day_of_week if day_of_week is not None else (local_now.weekday() + 1) % 7

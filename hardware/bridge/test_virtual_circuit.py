@@ -117,5 +117,24 @@ class SimulationBridgeTest(unittest.TestCase):
         self.assertLessEqual(datetime.fromisoformat(body["recordedAt"]), clock)
 
 
+class SimulationStartupTest(unittest.TestCase):
+    def test_a_dropped_connection_while_the_api_starts_is_retried(self):
+        import http.client
+
+        stop = Event()
+        calls = []
+
+        def flaky_fetch(path):
+            calls.append(path)
+            if len(calls) == 1:
+                raise http.client.RemoteDisconnected("Remote end closed connection without response")
+            stop.set()
+            raise bridge.urllib.error.URLError("refused")
+
+        with patch.object(bridge, "fetch_json", side_effect=flaky_fetch), patch("builtins.print"),                 patch.object(stop, "wait", return_value=False):
+            bridge.run_simulation(stop, poll_seconds=0)
+        self.assertEqual(len(calls), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

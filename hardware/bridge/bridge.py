@@ -1,4 +1,5 @@
 import argparse
+import http.client
 import json
 import os
 import time
@@ -19,6 +20,8 @@ PORT = os.getenv("SERIAL_PORT", "").strip()
 BAUD = int(os.getenv("SERIAL_BAUD") or "115200")
 API_URL = (os.getenv("QUEUEBREW_API_URL") or "http://127.0.0.1:8080").rstrip("/")
 SENSOR_TOKEN = os.getenv("SENSOR_TOKEN", "").strip()
+# Connection failures while the API starts or restarts; RemoteDisconnected is not a URLError.
+NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException)
 # Arduino, Arduino.org, CH340, and FTDI USB vendor IDs; extend with SERIAL_VENDOR_IDS=0x1234,0x5678.
 VENDOR_IDS = {0x2341, 0x2A03, 0x1A86, 0x0403} | {
     int(item, 16) for item in os.getenv("SERIAL_VENDOR_IDS", "").replace(" ", "").split(",") if item
@@ -63,7 +66,7 @@ def deliver(body: dict, label: str) -> bool:
             post_observation(body)
             print(f"Accepted: {label}", flush=True)
             return True
-        except (urllib.error.URLError, TimeoutError) as error:
+        except NETWORK_ERRORS as error:
             if isinstance(error, urllib.error.HTTPError) and error.code < 500:
                 print(f"Skipped event: API returned {error.code}", flush=True)
                 return False
@@ -119,11 +122,11 @@ def main(stop: Event | None = None) -> None:
                                 send_event(event)
                                 print(f"Accepted: {raw}", flush=True)
                                 break
-                            except (urllib.error.URLError, TimeoutError):
+                            except NETWORK_ERRORS:
                                 if attempt == 4:
                                     raise
                                 time.sleep(0.5 * (attempt + 1))
-                    except (ValueError, json.JSONDecodeError, urllib.error.URLError, RuntimeError) as error:
+                    except (ValueError, json.JSONDecodeError, RuntimeError, *NETWORK_ERRORS) as error:
                         print(f"Skipped event: {error}", flush=True)
         except serial.SerialException:
             if any(item.device.lower() == port.lower() for item in list_ports.comports()):
@@ -168,13 +171,15 @@ def run_simulation(stop: Event | None = None, poll_seconds: float = 0.5) -> None
             if error.code == 409:
                 announce("Virtual circuit idle: simulation mode is off. Turn it on in Admin settings.")
                 epoch = None
+                stop.wait(5)
+                continue
             elif error.code == 401:
                 announce("The API rejected the sensor token. Set the same SENSOR_TOKEN for the API and bridge.")
             else:
                 announce(f"Simulation clock unavailable (HTTP {error.code}); waiting...")
             stop.wait(2)
             continue
-        except (urllib.error.URLError, TimeoutError, ValueError):
+        except (ValueError, *NETWORK_ERRORS):
             announce(f"Waiting for the API at {API_URL}...")
             stop.wait(2)
             continue

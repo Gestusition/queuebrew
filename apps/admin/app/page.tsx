@@ -415,7 +415,12 @@ function AdminDashboard() {
                       </table>
                     </div>
                     {!demoEnabled && <a className={styles.arenaLink} href={apiUrl("/api/arena.csv")}>Download Arena input CSV</a>}
-                    <p className={styles.arenaNote}>Arena comparison requires the external Arena model and physical measurements.</p>
+                    <p className={styles.arenaNote}>
+                      {plan.serviceSource === "profile"
+                        ? `Service time: ${plan.serviceSecondsMean?.toFixed(1)} s from the cafeteria profile until measured service times exist. `
+                        : plan.serviceSecondsMean !== null ? `Service time: ${plan.serviceSecondsMean.toFixed(1)} s measured. ` : ""}
+                      Arena comparison requires the external Arena model and physical measurements.
+                    </p>
                   </>
                 ) : (
                   <p className={styles.planWaiting}>

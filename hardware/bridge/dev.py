@@ -2,8 +2,11 @@
 
 import subprocess
 import sys
+import time
 from pathlib import Path
 from threading import Event
+
+RESTART_DELAY_SECONDS = 3
 
 
 def source_versions(directory: Path) -> dict[Path, tuple[int, int]]:
@@ -35,8 +38,17 @@ def watch_bridge(entrypoint: Path, stop: Event | None = None, args: list[str] | 
     command = [sys.executable, "-u", str(entrypoint), *(args or [])]
     versions = source_versions(entrypoint.parent)
     process = subprocess.Popen(command)
+    crashed_at = None
     try:
         while not stop.wait(0.25):
+            if process.poll() not in (None, 0):
+                # Restart a crashed bridge after a short pause instead of leaving it down.
+                crashed_at = crashed_at or time.monotonic()
+                if time.monotonic() - crashed_at >= RESTART_DELAY_SECONDS:
+                    print("Bridge stopped unexpectedly; restarting.", flush=True)
+                    process = subprocess.Popen(command)
+                    crashed_at = None
+                continue
             updated = source_versions(entrypoint.parent)
             if updated == versions:
                 continue

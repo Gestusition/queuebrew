@@ -117,7 +117,7 @@ test.describe.serial("live cafeteria journey", () => {
       expect((await student.post("/api/admin/config", { data: config.profile })).status()).toBe(403);
 
       for (const path of ["/api/plan", "/plan"]) {
-        expect(await (await admin.get(path)).json()).toMatchObject({ status: "needs-arrival-data", hours: [], shifts: [] });
+        expect(await (await admin.get(path)).json()).toMatchObject({ status: "needs-arrival-data", serviceSource: "profile", hours: [], shifts: [] });
       }
       for (const path of ["/api/predict", "/predict"]) {
         const response = await admin.get(`${path}?occupancy=0&hour=12`);

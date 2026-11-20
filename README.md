@@ -131,7 +131,7 @@ Default development settings work without an `.env` file. For custom settings, c
 | `SERIAL_PORT`, `SERIAL_BAUD`, `SERIAL_VENDOR_IDS` | Host bridge port selection, baud rate, and extra USB vendor ids. |
 | `QUEUEBREW_API_URL` | API origin used by the host bridge; defaults to `http://127.0.0.1:8080`. |
 | `NEXT_PUBLIC_POLL_INTERVAL_MS` | Browser refresh interval; 5000 by default. |
-| `RETRAIN_INTERVAL_SECONDS`, `MIN_TRAINING_SAMPLES`, `BOOSTING_MIN_SAMPLES`, `HISTORY_DAYS`, `MAX_OCCUPANCY`, `ALERT_COOLDOWN_MINUTES`, `SESSION_DAYS` | Operational limits; defaults 60, 10, 80, 30, 1000, 30, and 7. |
+| `RETRAIN_INTERVAL_SECONDS`, `MIN_TRAINING_SAMPLES`, `BOOSTING_MIN_SAMPLES`, `MIN_SERVICE_SAMPLES`, `HISTORY_DAYS`, `MAX_OCCUPANCY`, `ALERT_COOLDOWN_MINUTES`, `SESSION_DAYS` | Operational limits; defaults 60, 10, 80, 10, 30, 1000, 30, and 7. |
 
 ## Ticket behavior
 
@@ -190,7 +190,7 @@ Open [Swagger UI](http://localhost:8080/docs) on the local API for schemas. Brow
 
 The learned wait model needs `MIN_TRAINING_SAMPLES` measured waits (10 by default). It uses linear regression below `BOOSTING_MIN_SAMPLES` (80) and histogram gradient boosting from there. The latest samples are held out for MAE before refitting on all samples. Features are occupancy at arrival, local hour, weekday, and one indicator per profile menu category, in the profile's time zone.
 
-Staff planning uses arrivals from the last `HISTORY_DAYS` days and measured service durations for the profile's open hours, and searches up to the profile's staff maximum for the target wait and utilization. M/M/c assumes Poisson arrivals, exponential service, and equivalent servers. The simulation is a model-based comparison, not an Arena validation result. Demo mode cannot make the live model ready.
+Staff planning uses arrivals from the last `HISTORY_DAYS` days and measured service durations (or, until `MIN_SERVICE_SAMPLES` exist, the slowest station mean from the cafeteria profile) for the profile's open hours, and searches up to the profile's staff maximum for the target wait and utilization. M/M/c assumes Poisson arrivals, exponential service, and equivalent servers. The simulation is a model-based comparison, not an Arena validation result. Until the learned model is ready, the estimated wait is the larger of the M/M/c wait and the time to serve the people already in line at the slowest station. Demo mode cannot make the live model ready.
 
 ## Sensor setup
 

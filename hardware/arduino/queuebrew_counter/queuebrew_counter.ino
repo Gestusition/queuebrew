@@ -1,16 +1,7 @@
 // QueueBrew directional counter for Arduino Nano and two HC-SR04 sensors.
-// Sensor A is before sensor B along the entering direction.
-// A: TRIG D2, ECHO D3. B: TRIG D4, ECHO D5. Both sensors use 5V and GND.
+// Pins, timing, and distance thresholds live in config.h.
 
-const uint8_t A_TRIG = 2;
-const uint8_t A_ECHO = 3;
-const uint8_t B_TRIG = 4;
-const uint8_t B_ECHO = 5;
-const unsigned long SEQUENCE_TIMEOUT_MS = 1500;
-const unsigned long DEBOUNCE_MS = 500;
-const unsigned long SAMPLE_INTERVAL_MS = 70;
-const float NEAR_CM = 60.0;
-const float RELEASE_CM = 75.0;
+#include "config.h"
 
 enum Sequence { IDLE, A_FIRST, B_FIRST, WAIT_CLEAR };
 Sequence sequence = IDLE;
@@ -26,7 +17,7 @@ float distanceCm(uint8_t trig, uint8_t echo) {
   digitalWrite(trig, HIGH);
   delayMicroseconds(10);
   digitalWrite(trig, LOW);
-  unsigned long duration = pulseIn(echo, HIGH, 25000UL);
+  unsigned long duration = pulseIn(echo, HIGH, ECHO_TIMEOUT_US);
   if (duration == 0) return 999.0;
   return duration * 0.0343 / 2.0;
 }
@@ -48,7 +39,7 @@ void setup() {
   pinMode(A_ECHO, INPUT);
   pinMode(B_TRIG, OUTPUT);
   pinMode(B_ECHO, INPUT);
-  Serial.begin(115200);
+  Serial.begin(SERIAL_BAUD);
 }
 
 void loop() {
@@ -58,7 +49,7 @@ void loop() {
 
   // Trigger separately so the two ultrasonic echoes do not overlap.
   float aDistance = distanceCm(A_TRIG, A_ECHO);
-  delay(25);
+  delay(INTER_SENSOR_DELAY_MS);
   float bDistance = distanceCm(B_TRIG, B_ECHO);
   bool nextA = nearSensor(aDistance, aActive);
   bool nextB = nearSensor(bDistance, bActive);

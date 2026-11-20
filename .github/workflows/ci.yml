@@ -13,11 +13,8 @@ concurrency:
 jobs:
   # ── Frontend (Next.js / Bun) ──────────────────────────────────
   frontend:
-    name: Frontend – type-check & build
+    name: Frontend – type-check & build (ticket, staff, admin)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/web
     steps:
       - uses: actions/checkout@v4
 
@@ -30,9 +27,9 @@ jobs:
 
 
       - name: TypeScript type-check
-        run: bunx tsc --noEmit
+        run: bun run typecheck
 
-      - name: Build Next.js
+      - name: Build Next.js apps
         run: bun run build
 
   end-to-end:
@@ -55,23 +52,22 @@ jobs:
         run: pip install -r services/backend/requirements.txt
 
       - name: Install web dependencies
-        working-directory: apps/web
         run: bun install --frozen-lockfile
 
       - name: Install Chromium
-        working-directory: apps/web
+        working-directory: tests/e2e
         run: bunx playwright install --with-deps chromium
 
       - name: Run end-to-end journeys
-        working-directory: apps/web
-        run: bun run test:e2e
+        working-directory: tests/e2e
+        run: bun run test
 
       - name: Upload failure traces
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: queuebrew-e2e-traces
-          path: apps/web/test-results/
+          path: tests/e2e/test-results/
           retention-days: 7
 
   # ── Backend (Python / FastAPI) ────────────────────────────────
@@ -113,7 +109,7 @@ jobs:
       - name: Import validation
         run: python -c "import app; print('All imports OK')"
 
-      - name: Serial bridge connection and development reload
+      - name: Serial bridge, virtual circuit, and development reload
         working-directory: .
         run: python -m unittest discover -s hardware/bridge -p "test_*.py" -v
 
@@ -133,7 +129,6 @@ jobs:
           python-version: "3.12"
 
       - name: Audit frontend dependencies
-        working-directory: apps/web
         run: bun install --frozen-lockfile && bun audit || true
 
       - name: Audit backend dependencies
@@ -158,11 +153,35 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Build frontend image
+      - name: Build ticket image
         uses: docker/build-push-action@v6
         with:
-          context: ./apps/web
+          context: .
+          file: apps/Dockerfile
           target: production
+          build-args: APP=ticket
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=web-ticket
+          cache-to: type=gha,mode=max,scope=web-ticket
+
+      - name: Build staff image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/Dockerfile
+          target: production
+          build-args: APP=staff
+          push: false
+          cache-from: type=gha,scope=web-staff
+          cache-to: type=gha,mode=max,scope=web-staff
+
+      - name: Build admin image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/Dockerfile
+          target: production
+          build-args: APP=admin
+          push: false
+          cache-from: type=gha,scope=web-admin
+          cache-to: type=gha,mode=max,scope=web-admin

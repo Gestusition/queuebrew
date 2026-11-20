@@ -1,5 +1,9 @@
 name: queuebrew-prod
 
+x-web-production: &web-production
+  environment:
+    NODE_ENV: production
+
 services:
   api:
     environment:
@@ -10,13 +14,31 @@ services:
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:?Set VAPID_PRIVATE_KEY in .env.production}
       VAPID_SUBJECT: ${VAPID_SUBJECT:?Set VAPID_SUBJECT in .env.production}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:?Set FRONTEND_ORIGIN in .env.production}
+      PUBLIC_ORIGINS: ${PUBLIC_ORIGINS:?Set PUBLIC_ORIGINS in .env.production}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:?Set ADMIN_EMAILS in .env.production}
+      SENSOR_TOKEN: ${SENSOR_TOKEN:?Set SENSOR_TOKEN in .env.production}
+      AUTH_DEV_LOGIN: "false"
 
-  web:
+  ticket:
+    <<: *web-production
     build:
-      context: ./apps/web
+      context: .
+      dockerfile: apps/Dockerfile
       target: production
-      args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set NEXT_PUBLIC_API_URL in .env.production}
-    environment:
-      NODE_ENV: production
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set NEXT_PUBLIC_API_URL in .env.production}
+      args: { APP: ticket }
+
+  staff:
+    <<: *web-production
+    build:
+      context: .
+      dockerfile: apps/Dockerfile
+      target: production
+      args: { APP: staff }
+
+  admin:
+    <<: *web-production
+    build:
+      context: .
+      dockerfile: apps/Dockerfile
+      target: production
+      args: { APP: admin }

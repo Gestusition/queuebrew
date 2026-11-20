@@ -2,13 +2,25 @@
   "name": "queuebrew",
   "private": true,
   "packageManager": "bun@1.4.2",
+  "workspaces": [
+    "apps/admin",
+    "apps/staff",
+    "apps/ticket",
+    "packages/shared",
+    "tests/e2e"
+  ],
   "scripts": {
     "dev": "python scripts/develop.py",
+    "dev:lan": "python scripts/develop.py --lan",
     "dev:down": "docker compose -f compose.yaml -f compose.dev.yaml down --remove-orphans",
     "start:prod": "docker compose --env-file .env.production -f compose.yaml -f compose.production.yaml up --build --force-recreate --remove-orphans",
     "stop:prod": "docker compose --env-file .env.production -f compose.yaml -f compose.production.yaml down --remove-orphans",
     "sensor:bridge": "python hardware/bridge/bridge.py",
     "sensor:bridge:dev": "python hardware/bridge/dev.py",
+    "sensor:simulate": "python hardware/bridge/bridge.py --simulate",
+    "typecheck": "bun run --filter '@queuebrew/admin' --filter '@queuebrew/staff' --filter '@queuebrew/ticket' typecheck",
+    "build": "bun run --filter '@queuebrew/admin' --filter '@queuebrew/staff' --filter '@queuebrew/ticket' build",
+    "test:e2e": "bun run --cwd tests/e2e test",
     "vapid:generate": "docker compose build api && docker compose run --no-deps --rm api python vapid_keys.py"
   }
 }

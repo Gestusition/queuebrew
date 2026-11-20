@@ -6,7 +6,9 @@ import time
 import urllib.parse
 import urllib.request
 
+from auth import require_user
 from config import (
+    ALERT_COOLDOWN_MINUTES,
     PUSHOVER_APP_TOKEN,
     PUSHOVER_USER_KEY,
     VAPID_PRIVATE_KEY,
@@ -15,7 +17,7 @@ from config import (
     checked_ticket_id,
 )
 from database import connection, utc_now
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from pywebpush import WebPushException, webpush
@@ -30,7 +32,7 @@ def send_pushover(occupancy: int) -> None:
     if not PUSHOVER_APP_TOKEN or not PUSHOVER_USER_KEY:
         return
     with _alert_lock:
-        if time.monotonic() - _last_alert < 30 * 60:
+        if _last_alert and time.monotonic() - _last_alert < ALERT_COOLDOWN_MINUTES * 60:
             return
         _last_alert = time.monotonic()
     body = urllib.parse.urlencode(
@@ -89,6 +91,8 @@ class SubscriptionKeys(BaseModel):
 class SubscriptionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     endpoint: str = Field(max_length=2048)
+    # PushSubscription.toJSON() always includes expirationTime (usually null).
+    expirationTime: float | None = None
     keys: SubscriptionKeys
 
 
@@ -101,14 +105,15 @@ def push_config():
 
 
 @router.post("/api/tickets/{ticket_id}/subscription")
-def save_subscription(ticket_id: str, payload: SubscriptionInput):
+def save_subscription(ticket_id: str, payload: SubscriptionInput, user: dict = Depends(require_user)):
     if not VAPID_PUBLIC_KEY or not VAPID_PRIVATE_KEY:
         raise HTTPException(status_code=503, detail="Push is not configured")
     ticket_id = checked_ticket_id(ticket_id)
     if not valid_push_endpoint(payload.endpoint):
         raise HTTPException(status_code=400, detail="Invalid push subscription")
     with connection() as db:
-        if not db.execute("SELECT 1 FROM tickets WHERE id = ?", (str(ticket_id),)).fetchone():
+        owner = db.execute("SELECT user_email FROM tickets WHERE id = ?", (str(ticket_id),)).fetchone()
+        if owner is None or owner["user_email"] != user["email"]:
             raise HTTPException(status_code=404, detail="Ticket not found")
         db.execute(
             """INSERT INTO push_subscriptions

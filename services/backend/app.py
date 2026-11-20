@@ -1,10 +1,15 @@
 import asyncio
 from contextlib import asynccontextmanager
 
+import datamode
 import model
-from config import FRONTEND_ORIGIN, validate_runtime_config
+import simulation
+from auth import ensure_bootstrap_admins, require_admin, require_staff
+from auth import router as auth_router
+from cafeteria import Profile, get_profile, save_profile
+from config import FRONTEND_ORIGIN, RETRAIN_INTERVAL_SECONDS, validate_runtime_config
 from database import initialize_database
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
@@ -15,7 +20,7 @@ from tickets import router as tickets_router
 
 async def periodic_retraining() -> None:
     while True:
-        await asyncio.sleep(60)
+        await asyncio.sleep(RETRAIN_INTERVAL_SECONDS)
         try:
             await asyncio.to_thread(model.retrain)
             await asyncio.to_thread(model.refresh_plan_cache)
@@ -27,17 +32,22 @@ async def periodic_retraining() -> None:
 async def lifespan(_: FastAPI):
     validate_runtime_config()
     initialize_database()
+    ensure_bootstrap_admins()
     await asyncio.to_thread(model.retrain)
     await asyncio.to_thread(model.refresh_plan_cache)
-    task = asyncio.create_task(periodic_retraining())
+    tasks = [asyncio.create_task(periodic_retraining()), asyncio.create_task(simulation.run_clock())]
     try:
         yield
     finally:
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        if simulation.enabled():
+            simulation.persist_now()
 
 
 app = FastAPI(title="QueueBrew API", lifespan=lifespan)
@@ -48,6 +58,8 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
+app.include_router(auth_router)
+app.include_router(simulation.router)
 app.include_router(observations_router)
 app.include_router(tickets_router)
 app.include_router(push_router)
@@ -64,12 +76,20 @@ async def http_error(request: Request, error: HTTPException):
 async def validation_error(request: Request, error: RequestValidationError):
     if request.url.path.startswith("/api/"):
         path = request.url.path
+        if path.startswith("/api/admin/"):
+            messages = [
+                f"{'.'.join(str(part) for part in item['loc'][1:])}: {item['msg']}".lstrip(": ")
+                for item in error.errors()
+            ]
+            return PlainTextResponse("Invalid settings\n" + "\n".join(messages) + "\n", status_code=400)
         detail = (
             "Invalid observation"
             if path == "/api/observations"
             else "Invalid push subscription"
             if path.endswith("/subscription")
             else "Invalid ticket"
+            if path.startswith("/api/tickets")
+            else "Invalid request"
         )
         return PlainTextResponse(f"{detail}\n", status_code=400)
     return JSONResponse({"detail": error.errors()}, status_code=422)
@@ -85,8 +105,21 @@ def model_health():
     return model.model_health()
 
 
-@app.get("/api/predict")
-@app.get("/predict")
+@app.get("/api/config")
+def cafeteria_config():
+    return {"profile": get_profile().model_dump(), "mode": datamode.current_mode()}
+
+
+@app.post("/api/admin/config")
+async def update_cafeteria_config(profile: Profile, admin: dict = Depends(require_admin)):
+    saved = save_profile(profile, admin["email"])
+    await asyncio.to_thread(model.retrain)
+    await asyncio.to_thread(model.refresh_plan_cache)
+    return {"profile": saved.model_dump(), "mode": datamode.current_mode()}
+
+
+@app.get("/api/predict", dependencies=[Depends(require_staff)])
+@app.get("/predict", dependencies=[Depends(require_staff)])
 def predict(
     occupancy: int = Query(ge=0, le=1000),
     hour: int = Query(ge=0, le=23),
@@ -99,14 +132,14 @@ def predict(
     return result
 
 
-@app.get("/api/plan")
-@app.get("/plan")
+@app.get("/api/plan", dependencies=[Depends(require_staff)])
+@app.get("/plan", dependencies=[Depends(require_staff)])
 def plan():
     return model.refresh_plan_cache()
 
 
-@app.get("/api/arena.csv")
-@app.get("/arena.csv")
+@app.get("/api/arena.csv", dependencies=[Depends(require_staff)])
+@app.get("/arena.csv", dependencies=[Depends(require_staff)])
 def arena_export():
     return Response(
         content=model.arena_csv(),

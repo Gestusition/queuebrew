@@ -1,8 +1,23 @@
+x-web: &web
+  build: &web-build
+    context: .
+    dockerfile: apps/Dockerfile
+    target: development
+  environment: &web-environment
+    API_INTERNAL_URL: http://api:8080
+    ALLOWED_DEV_ORIGINS: ${ALLOWED_DEV_ORIGINS:-}
+    NEXT_PUBLIC_POLL_INTERVAL_MS: ${NEXT_PUBLIC_POLL_INTERVAL_MS:-5000}
+  depends_on:
+    api:
+      condition: service_healthy
+  restart: unless-stopped
+
 services:
   api:
     build: ./services/backend
     environment:
       APP_ENV: ${APP_ENV:-development}
+      QUEUEBREW_MODE: ${QUEUEBREW_MODE:-live}
       SQLITE_PATH: /data/queuebrew.sqlite3
       PUSHOVER_APP_TOKEN: ${PUSHOVER_APP_TOKEN:-}
       PUSHOVER_USER_KEY: ${PUSHOVER_USER_KEY:-}
@@ -10,9 +25,19 @@ services:
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-admin@example.com}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_DEVICE_CLIENT_ID: ${GOOGLE_DEVICE_CLIENT_ID:-}
+      GOOGLE_DEVICE_CLIENT_SECRET: ${GOOGLE_DEVICE_CLIENT_SECRET:-}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      ALLOWED_EMAIL_DOMAINS: ${ALLOWED_EMAIL_DOMAINS:-}
+      AUTH_DEV_LOGIN: ${AUTH_DEV_LOGIN:-}
+      PUBLIC_ORIGINS: ${PUBLIC_ORIGINS:-}
+      SENSOR_TOKEN: ${SENSOR_TOKEN:-}
     volumes:
       - ${SQLITE_DATA_DIR:-./data}:/data
     ports:
+      # The host bridge posts here; browsers reach the API through each web origin's /api proxy.
       - "127.0.0.1:8080:8080"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=3)"]
@@ -21,15 +46,26 @@ services:
       retries: 12
     restart: unless-stopped
 
-  web:
+  ticket:
+    <<: *web
     build:
-      context: ./apps/web
-      target: development
-    environment:
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
-    depends_on:
-      api:
-        condition: service_healthy
+      <<: *web-build
+      args: { APP: ticket }
     ports:
-      - "127.0.0.1:3000:3000"
-    restart: unless-stopped
+      - "${BIND_HOST:-127.0.0.1}:3000:3000"
+
+  staff:
+    <<: *web
+    build:
+      <<: *web-build
+      args: { APP: staff }
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:3001:3001"
+
+  admin:
+    <<: *web
+    build:
+      <<: *web-build
+      args: { APP: admin }
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:3002:3002"

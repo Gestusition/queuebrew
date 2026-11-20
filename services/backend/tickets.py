@@ -1,10 +1,14 @@
 from uuid import uuid4
 
+import datamode
+from auth import ROLE_RANK, require_staff, require_user
+from cafeteria import get_profile
 from config import checked_ticket_id
 from database import as_utc, connection, utc_now
-from fastapi import APIRouter, BackgroundTasks, Body, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from notifications import notify_ticket_turn
+from observations import current_occupancy
 from pydantic import BaseModel, ConfigDict, field_validator
 
 router = APIRouter()
@@ -17,8 +21,8 @@ class TicketInput(BaseModel):
     @field_validator("menuCategory")
     @classmethod
     def valid_menu(cls, value: str) -> str:
-        if value not in ("", "standard", "special"):
-            raise ValueError("Menu category must be standard or special")
+        if value and value not in get_profile().menuCategories:
+            raise ValueError("Unknown menu category")
         return value
 
 
@@ -34,49 +38,72 @@ def ticket_payload(row, waiting_ahead: int = 0) -> dict:
     }
 
 
+TICKET_COLUMNS = "id, number, status, created_at, called_at, completed_at, user_email, mode"
+
+
+def waiting_ahead_of(db, created_at: str, mode: str | None = None) -> int:
+    return db.execute(
+        "SELECT COUNT(*) FROM tickets WHERE status = 'waiting' AND mode = ? AND created_at < ?",
+        (mode or datamode.current_mode(), created_at),
+    ).fetchone()[0]
+
+
+def visible_ticket(db, ticket_id: str, user: dict):
+    row = db.execute(f"SELECT {TICKET_COLUMNS} FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+    # Students only see their own tickets; a missing and a foreign ticket look the same.
+    if row is None or (ROLE_RANK[user["role"]] < ROLE_RANK["staff"] and row["user_email"] != user["email"]):
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    return row
+
+
 @router.post("/api/tickets")
-def create_ticket(payload: TicketInput | None = Body(default=None)):
+def create_ticket(payload: TicketInput | None = Body(default=None), user: dict = Depends(require_user)):
     details = payload or TicketInput()
     with connection() as db:
-        latest = db.execute(
-            """SELECT occupancy FROM observations WHERE source <> 'demo'
-               ORDER BY recorded_at DESC, id DESC LIMIT 1"""
+        db.execute("BEGIN IMMEDIATE")
+        active = db.execute(
+            f"""SELECT {TICKET_COLUMNS} FROM tickets
+                WHERE user_email = ? AND mode = ? AND status IN ('waiting', 'called')
+                ORDER BY created_at LIMIT 1""",
+            (user["email"], datamode.current_mode()),
         ).fetchone()
-        queue = int(latest[0]) if latest else 0
+        if active is not None:
+            ahead = waiting_ahead_of(db, active["created_at"]) if active["status"] == "waiting" else 0
+            return JSONResponse(ticket_payload(active, ahead), status_code=200)
+        queue = current_occupancy(db)
         ticket_id = str(uuid4())
         created_at = utc_now()
         row = db.execute(
             """INSERT INTO tickets
-               (id, created_at, status, queue_at_arrival, menu_category)
-               VALUES (?, ?, 'waiting', ?, ?)
+               (id, created_at, status, queue_at_arrival, menu_category, user_email, mode)
+               VALUES (?, ?, 'waiting', ?, ?, ?, ?)
                RETURNING id, number, status, created_at, called_at, completed_at""",
-            (ticket_id, created_at, queue, details.menuCategory or None),
+            (ticket_id, created_at, queue, details.menuCategory or None, user["email"], datamode.current_mode()),
         ).fetchone()
-        waiting_ahead = db.execute(
-            "SELECT COUNT(*) FROM tickets WHERE status = 'waiting' AND created_at < ?",
-            (created_at,),
-        ).fetchone()[0]
+        waiting_ahead = waiting_ahead_of(db, created_at)
     return JSONResponse(ticket_payload(row, waiting_ahead), status_code=201)
 
 
 @router.get("/api/tickets/queue")
-def list_tickets():
+def list_tickets(_: dict = Depends(require_staff)):
     with connection() as db:
         rows = db.execute(
             """SELECT id, number, status, created_at, called_at, completed_at
-               FROM tickets WHERE status IN ('waiting', 'called')
-               ORDER BY created_at, number LIMIT 50"""
+               FROM tickets WHERE status IN ('waiting', 'called') AND mode = ?
+               ORDER BY created_at, number LIMIT 50""",
+            (datamode.current_mode(),),
         ).fetchall()
     return {"tickets": [ticket_payload(row) for row in rows]}
 
 
 @router.post("/api/tickets/next")
-def call_next(background_tasks: BackgroundTasks):
+def call_next(background_tasks: BackgroundTasks, _: dict = Depends(require_staff)):
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")
         next_ticket = db.execute(
-            """SELECT id FROM tickets WHERE status = 'waiting'
-               ORDER BY created_at, number LIMIT 1"""
+            """SELECT id FROM tickets WHERE status = 'waiting' AND mode = ?
+               ORDER BY created_at, number LIMIT 1""",
+            (datamode.current_mode(),),
         ).fetchone()
         if next_ticket is None:
             raise HTTPException(status_code=404, detail="No waiting tickets")
@@ -90,30 +117,20 @@ def call_next(background_tasks: BackgroundTasks):
 
 
 @router.get("/api/tickets/{ticket_id}")
-def get_ticket(ticket_id: str):
+def get_ticket(ticket_id: str, user: dict = Depends(require_user)):
     ticket_id = checked_ticket_id(ticket_id)
     with connection() as db:
-        row = db.execute(
-            """SELECT id, number, status, created_at, called_at, completed_at
-               FROM tickets WHERE id = ?""",
-            (str(ticket_id),),
-        ).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Ticket not found")
-        waiting_ahead = 0
-        if row["status"] == "waiting":
-            waiting_ahead = db.execute(
-                "SELECT COUNT(*) FROM tickets WHERE status = 'waiting' AND created_at < ?",
-                (row["created_at"],),
-            ).fetchone()[0]
+        row = visible_ticket(db, ticket_id, user)
+        waiting_ahead = waiting_ahead_of(db, row["created_at"], row["mode"]) if row["status"] == "waiting" else 0
     return ticket_payload(row, waiting_ahead)
 
 
 @router.post("/api/tickets/{ticket_id}/cancel")
-def cancel_ticket(ticket_id: str):
+def cancel_ticket(ticket_id: str, user: dict = Depends(require_user)):
     ticket_id = checked_ticket_id(ticket_id)
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")
+        visible_ticket(db, ticket_id, user)
         row = db.execute(
             """UPDATE tickets SET status = 'cancelled'
                WHERE id = ? AND status = 'waiting'
@@ -127,7 +144,7 @@ def cancel_ticket(ticket_id: str):
 
 
 @router.post("/api/tickets/{ticket_id}/complete")
-def complete_ticket(ticket_id: str):
+def complete_ticket(ticket_id: str, _: dict = Depends(require_staff)):
     ticket_id = checked_ticket_id(ticket_id)
     with connection() as db:
         row = db.execute(

@@ -28,7 +28,8 @@ def env_int(name: str, default: int, minimum: int, maximum: int) -> int:
 
 
 def env_list(name: str, default: str = "") -> list[str]:
-    return [item.strip() for item in os.getenv(name, default).split(",") if item.strip()]
+    # Compose passes unset variables as empty strings, so an empty value also means "use the default".
+    return [item.strip() for item in (os.getenv(name) or default).split(",") if item.strip()]
 
 
 def env_flag(name: str, default: bool) -> bool:

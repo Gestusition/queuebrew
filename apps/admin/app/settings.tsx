@@ -2,6 +2,7 @@
 
 import type { AppConfig } from "@queuebrew/shared/cafeteria";
 import { ProfileEditor } from "./ProfileEditor";
+import { UsersPanel } from "./UsersPanel";
 import styles from "./settings.module.css";
 
 export function SettingsView({ config, onConfigChange, demoEnabled, onDemoChange }: {
@@ -24,6 +25,7 @@ export function SettingsView({ config, onConfigChange, demoEnabled, onDemoChange
         </div>
       </section>
       <ProfileEditor profile={config.profile} onSaved={(profile) => onConfigChange({ ...config, profile })} />
+      <UsersPanel />
     </div>
   );
 }

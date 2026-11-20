@@ -41,6 +41,20 @@ def lan_addresses() -> list[str]:
     return sorted(address for address in addresses if not address.startswith(("127.", "169.254.")))
 
 
+def load_env_file(path: Path) -> None:
+    """Give the host bridge the same .env values Compose reads (process variables win)."""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--lan", action="store_true", help="publish the web apps on the local network")
@@ -51,6 +65,7 @@ def main() -> int:
         print("Install the bridge dependency first: python -m pip install -r hardware/bridge/requirements.txt", flush=True)
         return 1
 
+    load_env_file(ROOT / ".env")
     environment = os.environ.copy()
     hosts = ["localhost"]
     if options.lan:
@@ -61,7 +76,7 @@ def main() -> int:
         print("LAN mode publishes the web apps to every device on this network. Use it on trusted networks only.", flush=True)
     if options.simulate:
         environment["QUEUEBREW_MODE"] = "simulation"
-        environment.setdefault("SQLITE_DATA_DIR", "./data-simulation")
+        environment["SQLITE_DATA_DIR"] = environment.get("SIMULATION_DATA_DIR") or "./data-simulation"
         print(f"Simulation mode stores records in {environment['SQLITE_DATA_DIR']}.", flush=True)
     for host in hosts:
         print("  " + "   ".join(f"{name}: http://{host}:{port}" for name, port in SURFACES), flush=True)

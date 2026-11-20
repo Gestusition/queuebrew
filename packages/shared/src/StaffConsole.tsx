@@ -4,6 +4,7 @@ import { ArrowLeft, Check, SkipForward } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { apiFetch, POLL_INTERVAL_MS, postJson } from "./api";
 import { AppHeader } from "./AppHeader";
+import { AccountMenu } from "./auth";
 import { useAppConfig } from "./cafeteria";
 import styles from "./staff.module.css";
 
@@ -57,6 +58,7 @@ export function StaffConsole({ backHref, headerActions }: { backHref?: string; h
       <AppHeader surface={config?.profile.name ?? "Cafeteria"} homeHref={backHref ?? "/"}>
         {backHref && <a className={styles.back} href={backHref}><ArrowLeft size={16} aria-hidden="true" /> Dashboard</a>}
         {headerActions}
+        <AccountMenu />
       </AppHeader>
       <main className={styles.main}>
         <h1>Staff console</h1>

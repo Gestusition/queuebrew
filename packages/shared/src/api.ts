@@ -4,8 +4,15 @@ export function apiUrl(path: string): string {
   return path;
 }
 
-export function apiFetch(path: string, init?: RequestInit): Promise<Response> {
-  return fetch(apiUrl(path), { cache: "no-store", credentials: "same-origin", ...init });
+// Fired when the API rejects the session so the sign-in gate can refresh.
+export const UNAUTHORIZED_EVENT = "queuebrew:unauthorized";
+
+export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+  const response = await fetch(apiUrl(path), { cache: "no-store", credentials: "same-origin", ...init });
+  if (response.status === 401 && !path.startsWith("/api/auth/") && typeof window !== "undefined") {
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  }
+  return response;
 }
 
 export function postJson(path: string, body?: unknown): Promise<Response> {

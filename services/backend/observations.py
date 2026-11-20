@@ -3,10 +3,11 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 import clock
+from auth import require_sensor, require_user
 from cafeteria import get_profile
 from config import HISTORY_DAYS, MAX_OCCUPANCY, PUSHOVER_APP_TOKEN, PUSHOVER_USER_KEY
 from database import as_utc, connection
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from model import prediction
 from notifications import send_pushover
@@ -39,7 +40,7 @@ class ObservationInput(BaseModel):
 
 
 @router.get("/api/dashboard")
-def dashboard():
+def dashboard(_: dict = Depends(require_user)):
     profile = get_profile()
     local_time = profile.zone
     now = clock.now()
@@ -107,7 +108,7 @@ def dashboard():
     return result
 
 
-@router.post("/api/observations")
+@router.post("/api/observations", dependencies=[Depends(require_sensor)])
 def add_observation(payload: ObservationInput, background_tasks: BackgroundTasks):
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")

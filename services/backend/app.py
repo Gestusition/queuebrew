@@ -2,10 +2,12 @@ import asyncio
 from contextlib import asynccontextmanager
 
 import model
+from auth import require_admin, require_staff
+from auth import router as auth_router
 from cafeteria import Profile, get_profile, save_profile
 from config import DATA_MODE, FRONTEND_ORIGIN, RETRAIN_INTERVAL_SECONDS, validate_runtime_config
 from database import initialize_database
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
@@ -49,6 +51,7 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
+app.include_router(auth_router)
 app.include_router(observations_router)
 app.include_router(tickets_router)
 app.include_router(push_router)
@@ -100,15 +103,15 @@ def cafeteria_config():
 
 
 @app.post("/api/admin/config")
-async def update_cafeteria_config(profile: Profile):
-    saved = save_profile(profile, None)
+async def update_cafeteria_config(profile: Profile, admin: dict = Depends(require_admin)):
+    saved = save_profile(profile, admin["email"])
     await asyncio.to_thread(model.retrain)
     await asyncio.to_thread(model.refresh_plan_cache)
     return {"profile": saved.model_dump(), "mode": DATA_MODE}
 
 
-@app.get("/api/predict")
-@app.get("/predict")
+@app.get("/api/predict", dependencies=[Depends(require_staff)])
+@app.get("/predict", dependencies=[Depends(require_staff)])
 def predict(
     occupancy: int = Query(ge=0, le=1000),
     hour: int = Query(ge=0, le=23),
@@ -121,14 +124,14 @@ def predict(
     return result
 
 
-@app.get("/api/plan")
-@app.get("/plan")
+@app.get("/api/plan", dependencies=[Depends(require_staff)])
+@app.get("/plan", dependencies=[Depends(require_staff)])
 def plan():
     return model.refresh_plan_cache()
 
 
-@app.get("/api/arena.csv")
-@app.get("/arena.csv")
+@app.get("/api/arena.csv", dependencies=[Depends(require_staff)])
+@app.get("/arena.csv", dependencies=[Depends(require_staff)])
 def arena_export():
     return Response(
         content=model.arena_csv(),

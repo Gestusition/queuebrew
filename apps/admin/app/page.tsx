@@ -2,6 +2,7 @@
 
 import { apiFetch, apiUrl, POLL_INTERVAL_MS } from "@queuebrew/shared/api";
 import { AppHeader, type HeaderBadge } from "@queuebrew/shared/AppHeader";
+import { AccountMenu, AuthGate } from "@queuebrew/shared/auth";
 import { type CafeteriaProfile, hourLabel, profileHours, useAppConfig } from "@queuebrew/shared/cafeteria";
 import {
   Activity,
@@ -226,7 +227,15 @@ function Heatmap({ cells, profile }: { cells: HeatCell[]; profile: CafeteriaProf
   );
 }
 
-export default function HomePage() {
+export default function AdminHomePage() {
+  return (
+    <AuthGate role="admin" surface="Admin">
+      <AdminDashboard />
+    </AuthGate>
+  );
+}
+
+function AdminDashboard() {
   const [config, setConfig] = useAppConfig();
   const profile = config?.profile ?? null;
   const [liveData, setLiveData] = useState<Dashboard | null>(null);
@@ -300,7 +309,9 @@ export default function HomePage() {
 
   return (
     <div className={styles.page}>
-      <AppHeader surface="Admin" badge={badge} />
+      <AppHeader surface="Admin" badge={badge}>
+        <AccountMenu />
+      </AppHeader>
 
       <main className={styles.workspaceContent} id="dashboard">
         <div className={styles.pageHeading}>

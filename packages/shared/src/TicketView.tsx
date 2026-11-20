@@ -4,6 +4,7 @@ import { ArrowLeft, Bell, Clock3, Ticket as TicketIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { apiFetch, POLL_INTERVAL_MS, postJson } from "./api";
 import { AppHeader } from "./AppHeader";
+import { AccountMenu } from "./auth";
 import { titleCase, useAppConfig } from "./cafeteria";
 import styles from "./ticket.module.css";
 
@@ -161,6 +162,7 @@ export function TicketView({ backHref, headerActions }: { backHref?: string; hea
       <AppHeader surface={config?.profile.name ?? "Cafeteria"} homeHref={backHref ?? "/"}>
         {backHref && <a className={styles.back} href={backHref}><ArrowLeft size={16} aria-hidden="true" /> Dashboard</a>}
         {headerActions}
+        <AccountMenu />
       </AppHeader>
       <main className={styles.main}>
         <div className={styles.heading}><h1>Your place in line.</h1><p>Take a ticket and follow its status here.</p></div>

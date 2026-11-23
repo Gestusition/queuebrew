@@ -60,6 +60,8 @@ HISTORY_DAYS = env_int("HISTORY_DAYS", 30, 1, 3650)
 MAX_OCCUPANCY = env_int("MAX_OCCUPANCY", 1000, 1, 100000)
 ALERT_COOLDOWN_MINUTES = env_int("ALERT_COOLDOWN_MINUTES", 30, 0, 1440)
 SESSION_DAYS = env_int("SESSION_DAYS", 7, 1, 90)
+# Per-minute request limits for sign-in and user actions; see ratelimit.py for the scopes.
+RATE_LIMIT_ENABLED = env_flag("RATE_LIMIT_ENABLED", True)
 TICKET_ID = re.compile(r"[0-9a-fA-F-]{36}\Z")
 
 

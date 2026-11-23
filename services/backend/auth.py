@@ -35,6 +35,7 @@ from database import connection, utc_now
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from ratelimit import ADMIN_WRITE, by_user, limit_auth, limit_device_poll
 
 router = APIRouter()
 COOKIE = "queuebrew_session"
@@ -113,6 +114,7 @@ def require_role(role: Role):
 
 require_staff = require_role("staff")
 require_admin = require_role("admin")
+limit_admin_write = by_user(ADMIN_WRITE, require_user)
 
 
 def require_sensor(request: Request) -> None:
@@ -227,7 +229,7 @@ def session(request: Request):
     }
 
 
-@router.get("/api/auth/google/login")
+@router.get("/api/auth/google/login", dependencies=[Depends(limit_auth)])
 def google_login(origin: str = Query(max_length=200), next: str = Query(default="/", max_length=512)):
     if not google_redirect_enabled():
         raise HTTPException(status_code=503, detail="Google sign-in is not configured")
@@ -253,7 +255,7 @@ def google_login(origin: str = Query(max_length=200), next: str = Query(default=
     return response
 
 
-@router.get("/api/auth/google/callback")
+@router.get("/api/auth/google/callback", dependencies=[Depends(limit_auth)])
 def google_callback(
     request: Request,
     state: str = Query(max_length=200),
@@ -288,7 +290,7 @@ def google_callback(
     return response
 
 
-@router.post("/api/auth/device/start")
+@router.post("/api/auth/device/start", dependencies=[Depends(limit_auth)])
 def device_start():
     if not google_device_enabled():
         raise HTTPException(status_code=503, detail="Google device sign-in is not configured")
@@ -321,7 +323,7 @@ class DevicePoll(BaseModel):
     loginId: str = Field(min_length=10, max_length=100)
 
 
-@router.post("/api/auth/device/poll")
+@router.post("/api/auth/device/poll", dependencies=[Depends(limit_device_poll)])
 def device_poll(payload: DevicePoll, request: Request):
     with _pending_lock:
         prune_pending()
@@ -378,7 +380,7 @@ class DevLogin(BaseModel):
         return value
 
 
-@router.post("/api/auth/dev-login")
+@router.post("/api/auth/dev-login", dependencies=[Depends(limit_auth)])
 def dev_login(payload: DevLogin, request: Request):
     if not AUTH_DEV_LOGIN:
         raise HTTPException(status_code=404, detail="404 page not found")
@@ -423,7 +425,7 @@ def list_users(_: dict = Depends(require_admin)):
     }
 
 
-@router.post("/api/admin/users")
+@router.post("/api/admin/users", dependencies=[Depends(limit_admin_write)])
 def update_user_role(payload: RoleUpdate, admin: dict = Depends(require_admin)):
     if payload.email == admin["email"] and payload.role != "admin":
         raise HTTPException(status_code=409, detail="You cannot remove your own admin role")

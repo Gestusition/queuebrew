@@ -19,6 +19,7 @@ Every app requires a Google sign-in. Hardware is needed for measured occupancy, 
 - [Run locally](#run-locally)
 - [Open the apps from a phone](#open-the-apps-from-a-phone)
 - [Sign-in and roles](#sign-in-and-roles)
+- [Rate limits](#rate-limits)
 - [Cafeteria profile](#cafeteria-profile)
 - [Simulation mode](#simulation-mode)
 - [Configuration](#configuration)
@@ -83,6 +84,23 @@ The OAuth consent screen needs the `openid`, `email`, and `profile` scopes; whil
 
 The bridge is a device, not a person: it sends the `SENSOR_TOKEN` shared secret in `X-Sensor-Token`. An empty token disables the check in development; production requires one of at least 24 characters.
 
+## Rate limits
+
+The API limits requests per minute in memory, separately for each scope. A request over the limit gets `429 Too many requests` with a `Retry-After` header; the window is the last 60 seconds.
+
+| Scope | Routes | Key | Default |
+| --- | --- | --- | --- |
+| Sign-in | Google redirect start and callback, device sign-in start, test sign-in | Client address, plus a shared cap for all clients | 30, shared 600 |
+| Device poll | `POST /api/auth/device/poll` | Client address | 120 |
+| Ticket actions | Take, cancel, and push subscription | Signed-in user | 20 |
+| Staff actions | Call next, complete | Signed-in user | 120 |
+| Admin changes | Profile, roles, simulation controls | Signed-in user | 60 |
+| Heavy reads | Dashboard, plan, prediction, Arena export | Signed-in user | 300 |
+
+The sensor bridge and the virtual circuit (`POST /api/observations`, `GET /api/simulation/clock`) are not limited, so a fast simulation clock keeps working; they already require the sensor token. Session checks, configuration, health, and the simulation status read by the admin pages each second are not limited either.
+
+Browsers reach the API through the Next.js `/api` proxy, so the sign-in scopes use the last `X-Forwarded-For` address when the direct peer is a loopback or private address. A client can set that header itself, which is why the sign-in scope also has a shared cap. Many students on one campus network may share an address; raise `RATE_LIMIT_AUTH_PER_MINUTE` if sign-ins at the lunch peak are refused. Counters reset when the API restarts and are not shared between API processes.
+
 ## Cafeteria profile
 
 Operating values live in one profile instead of the code. It is seeded from [`services/backend/cafeteria.default.json`](services/backend/cafeteria.default.json), stored in the SQLite `settings` table, and edited in **Admin → Settings → Cafeteria profile**:
@@ -131,6 +149,8 @@ Default development settings work without an `.env` file. For custom settings, c
 | `SERIAL_PORT`, `SERIAL_BAUD`, `SERIAL_VENDOR_IDS` | Host bridge port selection, baud rate, and extra USB vendor ids. |
 | `QUEUEBREW_API_URL` | API origin used by the host bridge; defaults to `http://127.0.0.1:8080`. |
 | `NEXT_PUBLIC_POLL_INTERVAL_MS` | Browser refresh interval; 5000 by default. |
+| `RATE_LIMIT_ENABLED` | Request limits described in [Rate limits](#rate-limits); on by default. |
+| `RATE_LIMIT_AUTH_PER_MINUTE`, `RATE_LIMIT_AUTH_TOTAL_PER_MINUTE`, `RATE_LIMIT_DEVICE_POLL_PER_MINUTE`, `RATE_LIMIT_TICKET_WRITES_PER_MINUTE`, `RATE_LIMIT_STAFF_WRITES_PER_MINUTE`, `RATE_LIMIT_ADMIN_WRITES_PER_MINUTE`, `RATE_LIMIT_READS_PER_MINUTE` | Requests per minute for each scope; defaults 30, 600, 120, 20, 120, 60, and 300. |
 | `RETRAIN_INTERVAL_SECONDS`, `MIN_TRAINING_SAMPLES`, `BOOSTING_MIN_SAMPLES`, `MIN_SERVICE_SAMPLES`, `HISTORY_DAYS`, `MAX_OCCUPANCY`, `ALERT_COOLDOWN_MINUTES`, `SESSION_DAYS` | Operational limits; defaults 60, 10, 80, 10, 30, 1000, 30, and 7. |
 
 ## Ticket behavior

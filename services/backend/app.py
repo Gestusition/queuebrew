@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 import datamode
 import model
 import simulation
-from auth import ensure_bootstrap_admins, require_admin, require_staff
+from auth import ensure_bootstrap_admins, limit_admin_write, require_admin, require_staff
 from auth import router as auth_router
 from cafeteria import Profile, get_profile, save_profile
 from config import FRONTEND_ORIGIN, RETRAIN_INTERVAL_SECONDS, validate_runtime_config
@@ -14,6 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from notifications import router as push_router
+from observations import limit_heavy_read
 from observations import router as observations_router
 from tickets import router as tickets_router
 
@@ -68,8 +69,8 @@ app.include_router(push_router)
 @app.exception_handler(HTTPException)
 async def http_error(request: Request, error: HTTPException):
     if request.url.path.startswith("/api/"):
-        return PlainTextResponse(f"{error.detail}\n", status_code=error.status_code)
-    return JSONResponse({"detail": error.detail}, status_code=error.status_code)
+        return PlainTextResponse(f"{error.detail}\n", status_code=error.status_code, headers=error.headers)
+    return JSONResponse({"detail": error.detail}, status_code=error.status_code, headers=error.headers)
 
 
 @app.exception_handler(RequestValidationError)
@@ -110,7 +111,7 @@ def cafeteria_config():
     return {"profile": get_profile().model_dump(), "mode": datamode.current_mode()}
 
 
-@app.post("/api/admin/config")
+@app.post("/api/admin/config", dependencies=[Depends(limit_admin_write)])
 async def update_cafeteria_config(profile: Profile, admin: dict = Depends(require_admin)):
     saved = save_profile(profile, admin["email"])
     await asyncio.to_thread(model.retrain)
@@ -118,8 +119,8 @@ async def update_cafeteria_config(profile: Profile, admin: dict = Depends(requir
     return {"profile": saved.model_dump(), "mode": datamode.current_mode()}
 
 
-@app.get("/api/predict", dependencies=[Depends(require_staff)])
-@app.get("/predict", dependencies=[Depends(require_staff)])
+@app.get("/api/predict", dependencies=[Depends(require_staff), Depends(limit_heavy_read)])
+@app.get("/predict", dependencies=[Depends(require_staff), Depends(limit_heavy_read)])
 def predict(
     occupancy: int = Query(ge=0, le=1000),
     hour: int = Query(ge=0, le=23),
@@ -132,14 +133,14 @@ def predict(
     return result
 
 
-@app.get("/api/plan", dependencies=[Depends(require_staff)])
-@app.get("/plan", dependencies=[Depends(require_staff)])
+@app.get("/api/plan", dependencies=[Depends(require_staff), Depends(limit_heavy_read)])
+@app.get("/plan", dependencies=[Depends(require_staff), Depends(limit_heavy_read)])
 def plan():
     return model.refresh_plan_cache()
 
 
-@app.get("/api/arena.csv", dependencies=[Depends(require_staff)])
-@app.get("/arena.csv", dependencies=[Depends(require_staff)])
+@app.get("/api/arena.csv", dependencies=[Depends(require_staff), Depends(limit_heavy_read)])
+@app.get("/arena.csv", dependencies=[Depends(require_staff), Depends(limit_heavy_read)])
 def arena_export():
     return Response(
         content=model.arena_csv(),

@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from threading import Lock
 
 import datamode
-from auth import require_admin, require_sensor, require_staff
+from auth import limit_admin_write, require_admin, require_sensor, require_staff
 from cafeteria import WEEKDAYS, get_profile
 from database import connection, utc_now
 from fastapi import APIRouter, Depends, HTTPException
@@ -185,7 +185,7 @@ class SimulationControl(BaseModel):
     action: str | None = Field(default=None, pattern="^(next-day|restart-day)$")
 
 
-@router.post("/api/simulation")
+@router.post("/api/simulation", dependencies=[Depends(limit_admin_write)])
 def control_simulation(payload: SimulationControl, admin: dict = Depends(require_admin)):
     if payload.enabled is not None and payload.enabled != enabled():
         datamode.set_mode("simulation" if payload.enabled else "live", admin["email"])

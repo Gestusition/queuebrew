@@ -10,8 +10,11 @@ from fastapi.responses import JSONResponse
 from notifications import notify_ticket_turn
 from observations import current_occupancy
 from pydantic import BaseModel, ConfigDict, field_validator
+from ratelimit import STAFF_WRITE, TICKET_WRITE, by_user
 
 router = APIRouter()
+limit_ticket_write = by_user(TICKET_WRITE, require_user)
+limit_staff_write = by_user(STAFF_WRITE, require_user)
 
 
 class TicketInput(BaseModel):
@@ -56,7 +59,7 @@ def visible_ticket(db, ticket_id: str, user: dict):
     return row
 
 
-@router.post("/api/tickets")
+@router.post("/api/tickets", dependencies=[Depends(limit_ticket_write)])
 def create_ticket(payload: TicketInput | None = Body(default=None), user: dict = Depends(require_user)):
     details = payload or TicketInput()
     with connection() as db:
@@ -96,7 +99,7 @@ def list_tickets(_: dict = Depends(require_staff)):
     return {"tickets": [ticket_payload(row) for row in rows]}
 
 
-@router.post("/api/tickets/next")
+@router.post("/api/tickets/next", dependencies=[Depends(limit_staff_write)])
 def call_next(background_tasks: BackgroundTasks, _: dict = Depends(require_staff)):
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -125,7 +128,7 @@ def get_ticket(ticket_id: str, user: dict = Depends(require_user)):
     return ticket_payload(row, waiting_ahead)
 
 
-@router.post("/api/tickets/{ticket_id}/cancel")
+@router.post("/api/tickets/{ticket_id}/cancel", dependencies=[Depends(limit_ticket_write)])
 def cancel_ticket(ticket_id: str, user: dict = Depends(require_user)):
     ticket_id = checked_ticket_id(ticket_id)
     with connection() as db:
@@ -143,7 +146,7 @@ def cancel_ticket(ticket_id: str, user: dict = Depends(require_user)):
     return ticket_payload(row)
 
 
-@router.post("/api/tickets/{ticket_id}/complete")
+@router.post("/api/tickets/{ticket_id}/complete", dependencies=[Depends(limit_staff_write)])
 def complete_ticket(ticket_id: str, _: dict = Depends(require_staff)):
     ticket_id = checked_ticket_id(ticket_id)
     with connection() as db:

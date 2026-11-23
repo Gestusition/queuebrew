@@ -549,4 +549,40 @@ test.describe.serial("live cafeteria journey", () => {
       await desktop.close();
     }
   });
+
+  test("rate limits refuse bursts per address and per user but never the sensor path", async ({ request }) => {
+    // Sign-in is keyed by the forwarded client address; a separate address keeps its own budget.
+    const burst = { "x-forwarded-for": "203.0.113.50" };
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      const response = await request.post(`${apiURL}/api/auth/dev-login`, { headers: burst, data: { email: "burst@queuebrew.test" } });
+      expect(response.status(), `sign-in ${attempt + 1}`).toBe(200);
+    }
+    const refused = await request.post(`${apiURL}/api/auth/dev-login`, { headers: burst, data: { email: "burst@queuebrew.test" } });
+    expect(refused.status()).toBe(429);
+    expect(Number(refused.headers()["retry-after"])).toBeGreaterThan(0);
+    expect((await request.post(`${apiURL}/api/auth/dev-login`, { headers: { "x-forwarded-for": "203.0.113.51" }, data: { email: "other@queuebrew.test" } })).status()).toBe(200);
+
+    // Ticket actions are keyed by user. Taking a ticket again returns the active one, so a burst is harmless.
+    const eager = await apiAs("eager@queuebrew.test", "student");
+    const patient = await apiAs("patient@queuebrew.test", "student");
+    try {
+      const statuses = [];
+      for (let attempt = 0; attempt < 20; attempt += 1) statuses.push((await eager.post("/api/tickets", { data: {} })).status());
+      expect(statuses).toEqual([201, ...Array(19).fill(200)]);
+      const limited = await eager.post("/api/tickets", { data: {} });
+      expect(limited.status()).toBe(429);
+      expect(await limited.text()).toContain("Too many requests");
+      expect((await patient.post("/api/tickets", { data: {} })).status()).toBe(201);
+      // Reads that pages poll stay available while writes are refused.
+      expect((await eager.get("/api/dashboard")).status()).toBe(200);
+    } finally {
+      await Promise.all([eager.dispose(), patient.dispose()]);
+    }
+
+    // The bridge and virtual circuit post bursts of crossings; none of them may be refused.
+    for (let index = 0; index < 150; index += 1) {
+      const data = index % 2 === 0 ? { arrivals: 1 } : { departures: 1 };
+      expect((await request.post(`${apiURL}/api/observations`, { headers: SENSOR, data })).status(), `observation ${index + 1}`).toBe(201);
+    }
+  });
 });

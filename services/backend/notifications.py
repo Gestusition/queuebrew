@@ -21,8 +21,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from pywebpush import WebPushException, webpush
+from ratelimit import TICKET_WRITE, by_user
 
 router = APIRouter()
+limit_ticket_write = by_user(TICKET_WRITE, require_user)
 _alert_lock = threading.Lock()
 _last_alert = 0.0
 
@@ -104,7 +106,7 @@ def push_config():
     }
 
 
-@router.post("/api/tickets/{ticket_id}/subscription")
+@router.post("/api/tickets/{ticket_id}/subscription", dependencies=[Depends(limit_ticket_write)])
 def save_subscription(ticket_id: str, payload: SubscriptionInput, user: dict = Depends(require_user)):
     if not VAPID_PUBLIC_KEY or not VAPID_PRIVATE_KEY:
         raise HTTPException(status_code=503, detail="Push is not configured")

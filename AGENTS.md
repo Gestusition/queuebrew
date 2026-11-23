@@ -22,6 +22,7 @@ QueueBrew is a cafeteria queue and staffing project. Two HC-SR04 sensors and an 
 | `packages/shared/src/` | Ticket view, staff console, sign-in gate, header, API helpers, and profile types |
 | `services/backend/app.py` | FastAPI startup, background loops, config, and prediction routes |
 | `services/backend/auth.py` | Google redirect and device sign-in, test sign-in, sessions, roles, sensor token |
+| `services/backend/ratelimit.py` | Per-minute request limits for sign-in, ticket, staff, admin, and heavy read routes |
 | `services/backend/cafeteria.py`, `services/backend/cafeteria.default.json` | Editable cafeteria profile and its defaults |
 | `services/backend/simulation.py`, `services/backend/clock.py` | Simulated clock and controls; application clock |
 | `services/backend/observations.py` | Sensor observations and dashboard data |
@@ -58,6 +59,7 @@ QueueBrew is a cafeteria queue and staffing project. Two HC-SR04 sensors and an 
 
 - Keep the web apps, API, serial bridge, and firmware responsibilities separate. Shared UI and helpers belong in `packages/shared`. Browsers call FastAPI through their own origin's `/api` proxy; the bridge calls it directly.
 - Enforce access in FastAPI, not only in the UI: apply `require_user`, `require_staff`, `require_admin`, or `require_sensor` from `auth.py` to every new route.
+- Rate-limit new sign-in, write, and expensive read routes with the scopes in `services/backend/ratelimit.py`. Never limit the sensor bridge or virtual circuit routes; simulation mode can post many events per second.
 - Keep cafeteria-specific values in the cafeteria profile and operational limits in environment variables; do not hardcode hours, thresholds, menu categories, or station data.
 - Keep ticket position, sensor occupancy, and model predictions distinct: ticket position comes from issued tickets; occupancy requires sensor observations and restarts each local day; predictions may be unavailable until measurements exist.
 - Keep demo data in the browser. Do not write it to SQLite or use it for model training. Simulation mode is a runtime switch stored in `settings`: observations carry `source` ('sensor' or 'simulation') and tickets carry `mode`, and every read filters on the active mode. `recordedAt` is accepted only from the virtual circuit.

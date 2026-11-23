@@ -97,7 +97,8 @@ function DeviceSignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
         const response = await postJson("/api/auth/device/poll", { loginId: login!.loginId });
         if (!active) return;
         if (response.status === 200) { await onSignedIn(); return; }
-        if (response.status !== 202) {
+        // 429 means the API asked to slow down; keep waiting for the code to be confirmed.
+        if (response.status !== 202 && response.status !== 429) {
           setMessage((await response.text()).trim() || "Sign-in could not be completed.");
           setLogin(null);
           return;

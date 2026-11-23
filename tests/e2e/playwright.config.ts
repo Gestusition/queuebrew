@@ -66,6 +66,10 @@ export default defineConfig({
         AUTH_DEV_LOGIN: "true",
         ADMIN_EMAILS: "admin@queuebrew.test",
         SENSOR_TOKEN: "e2e-sensor-token",
+        // Every browser and API sign-in in the suite comes from 127.0.0.1, so leave headroom there.
+        RATE_LIMIT_ENABLED: "true",
+        RATE_LIMIT_AUTH_PER_MINUTE: "60",
+        RATE_LIMIT_TICKET_WRITES_PER_MINUTE: "20",
       },
     },
     webServer("ticket"),

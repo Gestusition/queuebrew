@@ -14,8 +14,10 @@ from fastapi.responses import JSONResponse
 from model import prediction
 from notifications import send_pushover
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from ratelimit import HEAVY_READ, by_user
 
 router = APIRouter()
+limit_heavy_read = by_user(HEAVY_READ, require_user)
 
 
 class ObservationInput(BaseModel):
@@ -70,7 +72,7 @@ def current_occupancy(db, now: datetime | None = None, source: str | None = None
     return int(latest[0]) if latest else 0
 
 
-@router.get("/api/dashboard")
+@router.get("/api/dashboard", dependencies=[Depends(limit_heavy_read)])
 def dashboard(_: dict = Depends(require_user)):
     profile = get_profile()
     local_time = profile.zone

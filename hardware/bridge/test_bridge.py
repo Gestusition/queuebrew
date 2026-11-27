@@ -78,6 +78,30 @@ class BridgeConnectionTest(unittest.TestCase):
         self.assertEqual((payload["arrivals"], payload["departures"]), (1, 0))
         self.assertTrue(payload["eventId"])
 
+    def test_foreign_sketch_output_is_reported_once_and_not_sent(self):
+        port = SimpleNamespace(device="COM4", vid=0x1A86)
+        stop = Event()
+        lines = iter([b"QueueBrew door sensor test\r\n", b"Commands: m, s, ?\r\n", b""])
+        device = MagicMock()
+
+        def read_line():
+            line = next(lines)
+            if not line:
+                stop.set()
+            return line
+
+        device.readline.side_effect = read_line
+        output = io.StringIO()
+        with patch.object(bridge, "PORT", ""), patch.object(bridge.list_ports, "comports", return_value=[port]), \
+                patch.object(bridge.serial, "Serial") as serial_port, \
+                patch.object(bridge, "send_event") as send, redirect_stdout(output):
+            serial_port.return_value.__enter__.return_value = device
+            bridge.main(stop)
+        self.assertEqual(output.getvalue().count("is not sending QueueBrew events"), 1)
+        self.assertIn("Upload hardware/arduino/queuebrew_counter", output.getvalue())
+        self.assertNotIn("Skipped event", output.getvalue())
+        send.assert_not_called()
+
     def test_busy_port_reports_once_instead_of_claiming_no_card(self):
         port = SimpleNamespace(device="COM7", vid=0x2341)
         output = io.StringIO()

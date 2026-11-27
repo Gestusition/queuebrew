@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 import datamode
@@ -17,6 +18,20 @@ from notifications import router as push_router
 from observations import limit_heavy_read
 from observations import router as observations_router
 from tickets import router as tickets_router
+
+
+class IdleCircuitLogFilter(logging.Filter):
+    """Hide the virtual circuit's idle polls while simulation mode is off."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) == 5:
+            path, status = args[2], args[4]
+            return not (status == 409 and str(path).startswith("/api/simulation/clock"))
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(IdleCircuitLogFilter())
 
 
 async def periodic_retraining() -> None:

@@ -10,22 +10,11 @@ services:
       APP_ENV: production
       PUSHOVER_APP_TOKEN: ${PUSHOVER_APP_TOKEN:?Set PUSHOVER_APP_TOKEN in .env.production}
       PUSHOVER_USER_KEY: ${PUSHOVER_USER_KEY:?Set PUSHOVER_USER_KEY in .env.production}
-      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:?Set VAPID_PUBLIC_KEY in .env.production}
-      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:?Set VAPID_PRIVATE_KEY in .env.production}
-      VAPID_SUBJECT: ${VAPID_SUBJECT:?Set VAPID_SUBJECT in .env.production}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:?Set FRONTEND_ORIGIN in .env.production}
       PUBLIC_ORIGINS: ${PUBLIC_ORIGINS:?Set PUBLIC_ORIGINS in .env.production}
       ADMIN_EMAILS: ${ADMIN_EMAILS:?Set ADMIN_EMAILS in .env.production}
       SENSOR_TOKEN: ${SENSOR_TOKEN:?Set SENSOR_TOKEN in .env.production}
       AUTH_DEV_LOGIN: "false"
-
-  ticket:
-    <<: *web-production
-    build:
-      context: .
-      dockerfile: apps/Dockerfile
-      target: production
-      args: { APP: ticket }
 
   staff:
     <<: *web-production

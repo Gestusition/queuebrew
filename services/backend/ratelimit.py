@@ -41,11 +41,10 @@ def _limit(scope: str, env: str, default: int, shared_env: str = "", shared_defa
 
 
 # Requests per minute. Sessions last days, so sign-in traffic is low even at the lunch peak, but a
-# campus network may put many students behind one address, so per-address limits stay generous.
+# campus network may put many people behind one address, so per-address limits stay generous.
 AUTH = _limit("auth", "RATE_LIMIT_AUTH_PER_MINUTE", 30, "RATE_LIMIT_AUTH_TOTAL_PER_MINUTE", 600)
 # The device page polls every few seconds and the API already paces calls to Google per login.
 DEVICE_POLL = _limit("device-poll", "RATE_LIMIT_DEVICE_POLL_PER_MINUTE", 120)
-TICKET_WRITE = _limit("ticket-write", "RATE_LIMIT_TICKET_WRITES_PER_MINUTE", 20)
 STAFF_WRITE = _limit("staff-write", "RATE_LIMIT_STAFF_WRITES_PER_MINUTE", 120)
 ADMIN_WRITE = _limit("admin-write", "RATE_LIMIT_ADMIN_WRITES_PER_MINUTE", 60)
 # Expensive reads (dashboard history, capacity plan, predictions, Arena export). Each open page

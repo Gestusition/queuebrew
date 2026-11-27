@@ -21,10 +21,7 @@ services:
       SQLITE_PATH: /data/queuebrew.sqlite3
       PUSHOVER_APP_TOKEN: ${PUSHOVER_APP_TOKEN:-}
       PUSHOVER_USER_KEY: ${PUSHOVER_USER_KEY:-}
-      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
-      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
-      VAPID_SUBJECT: ${VAPID_SUBJECT:-admin@example.com}
-      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3001}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_DEVICE_CLIENT_ID: ${GOOGLE_DEVICE_CLIENT_ID:-}
@@ -38,7 +35,6 @@ services:
       RATE_LIMIT_AUTH_PER_MINUTE: ${RATE_LIMIT_AUTH_PER_MINUTE:-}
       RATE_LIMIT_AUTH_TOTAL_PER_MINUTE: ${RATE_LIMIT_AUTH_TOTAL_PER_MINUTE:-}
       RATE_LIMIT_DEVICE_POLL_PER_MINUTE: ${RATE_LIMIT_DEVICE_POLL_PER_MINUTE:-}
-      RATE_LIMIT_TICKET_WRITES_PER_MINUTE: ${RATE_LIMIT_TICKET_WRITES_PER_MINUTE:-}
       RATE_LIMIT_STAFF_WRITES_PER_MINUTE: ${RATE_LIMIT_STAFF_WRITES_PER_MINUTE:-}
       RATE_LIMIT_ADMIN_WRITES_PER_MINUTE: ${RATE_LIMIT_ADMIN_WRITES_PER_MINUTE:-}
       RATE_LIMIT_READS_PER_MINUTE: ${RATE_LIMIT_READS_PER_MINUTE:-}
@@ -55,21 +51,13 @@ services:
       retries: 12
     restart: unless-stopped
 
-  ticket:
-    <<: *web
-    build:
-      <<: *web-build
-      args: { APP: ticket }
-    ports:
-      - "${BIND_HOST:-127.0.0.1}:3000:3000"
-
   staff:
     <<: *web
     build:
       <<: *web-build
       args: { APP: staff }
     ports:
-      - "${BIND_HOST:-127.0.0.1}:3001:3001"
+      - "${BIND_HOST:-127.0.0.1}:3000:3000"
 
   admin:
     <<: *web
@@ -77,4 +65,4 @@ services:
       <<: *web-build
       args: { APP: admin }
     ports:
-      - "${BIND_HOST:-127.0.0.1}:3002:3002"
+      - "${BIND_HOST:-127.0.0.1}:3001:3001"

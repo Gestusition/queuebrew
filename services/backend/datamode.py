@@ -1,7 +1,7 @@
 """Active data mode: live sensor data or the simulation, switched at runtime by admins.
 
 Both modes share one SQLite database. Observations carry their source ('sensor' or
-'simulation') and tickets carry their mode, and every read filters on the active mode,
+'simulation') and payments carry their mode, and every read filters on the active mode,
 so simulated records never appear in live history, forecasts, or staffing.
 """
 

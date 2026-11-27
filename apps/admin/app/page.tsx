@@ -14,7 +14,6 @@ import {
   Info,
   Radio,
   Settings,
-  SquarePen,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { demoDashboard, demoPlan } from "./demo";
@@ -37,7 +36,6 @@ const EMPTY_DASHBOARD: Dashboard = {
   recordedAt: null,
   dataSource: "",
   hasData: false,
-  waitingTickets: 0,
   prediction: null,
   trend: [],
   heatmap: [],
@@ -440,8 +438,6 @@ function AdminDashboard() {
       </main>
 
       <div className={styles.quickActions} aria-label="Quick navigation">
-        <a href="/ticket" aria-label="Get a queue ticket"><SquarePen size={19} /></a>
-        <span aria-hidden="true" />
         <a href="/staff" aria-label="Open staff console"><Radio size={19} /></a>
         <span aria-hidden="true" />
         <button type="button" onClick={() => setView("model")} aria-label="View staff alerts"><Bell size={19} />{!data.notificationsEnabled && <i />}</button>

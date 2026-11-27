@@ -38,7 +38,7 @@ export function UsersPanel() {
     <section className={styles.surface} aria-labelledby="users-heading">
       <div className={styles.surfaceHeading}><h2 id="users-heading">People and roles</h2><span>Google accounts that signed in</span></div>
       <div className={styles.inset}>
-        <p className={styles.hint}>Students can take tickets. Staff can also call and complete tickets. Admins can do everything staff can and manage this page. You cannot remove your own admin role, and at least one admin always remains.</p>
+        <p className={styles.hint}>Students have no app access. Staff record register payments in the staff console. Admins can do everything staff can and manage this page. You cannot remove your own admin role, and at least one admin always remains.</p>
         {users.map((user) => {
           const locked = user.email === session?.user?.email;
           return (

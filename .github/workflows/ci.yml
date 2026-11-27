@@ -13,7 +13,7 @@ concurrency:
 jobs:
   # ── Frontend (Next.js / Bun) ──────────────────────────────────
   frontend:
-    name: Frontend – type-check & build (ticket, staff, admin)
+    name: Frontend – type-check & build (staff, admin)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +33,7 @@ jobs:
         run: bun run build
 
   end-to-end:
-    name: End-to-end – live ticket and sensor journeys
+    name: End-to-end – register payment and sensor journeys
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -152,17 +152,6 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-      - name: Build ticket image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: apps/Dockerfile
-          target: production
-          build-args: APP=ticket
-          push: false
-          cache-from: type=gha,scope=web-ticket
-          cache-to: type=gha,mode=max,scope=web-ticket
 
       - name: Build staff image
         uses: docker/build-push-action@v6

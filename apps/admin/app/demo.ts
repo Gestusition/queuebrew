@@ -67,7 +67,6 @@ export function demoDashboard(profile: CafeteriaProfile): Dashboard {
     recordedAt: new Date().toISOString(),
     dataSource: "demo",
     hasData: true,
-    waitingTickets: 4,
     prediction: {
       waitMinutes: current * averageServiceSeconds(profile) / 60,
       recommendedStaff: Math.min(profile.maxServers, 2),

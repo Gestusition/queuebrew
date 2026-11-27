@@ -110,9 +110,20 @@ def main(stop: Event | None = None) -> None:
         try:
             with serial.Serial(port, BAUD, timeout=2) as device:
                 announce(f"Card connected on {port}. Sensor bridge -> {API_URL}")
+                warned_foreign_output = False
                 while not stop.is_set():
                     raw = device.readline().decode("utf-8", errors="replace").strip()
                     if not raw:
+                        continue
+                    if not raw.startswith("{"):
+                        # Another sketch (or a baud mismatch) is talking; nothing will be counted.
+                        if not warned_foreign_output:
+                            print(
+                                f"Card on {port} is not sending QueueBrew events (got {raw[:60]!r}). "
+                                "Upload hardware/arduino/queuebrew_counter and check SERIAL_BAUD.",
+                                flush=True,
+                            )
+                            warned_foreign_output = True
                         continue
                     try:
                         event = json.loads(raw)

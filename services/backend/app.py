@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from notifications import router as push_router
 from observations import limit_heavy_read
 from observations import router as observations_router
+from payments import router as payments_router
 from tickets import router as tickets_router
 
 
@@ -78,6 +79,7 @@ app.include_router(auth_router)
 app.include_router(simulation.router)
 app.include_router(observations_router)
 app.include_router(tickets_router)
+app.include_router(payments_router)
 app.include_router(push_router)
 
 
@@ -105,6 +107,8 @@ async def validation_error(request: Request, error: RequestValidationError):
             if path.endswith("/subscription")
             else "Invalid ticket"
             if path.startswith("/api/tickets")
+            else "Invalid payment"
+            if path.startswith(("/api/payments", "/api/simulation/payments"))
             else "Invalid request"
         )
         return PlainTextResponse(f"{detail}\n", status_code=400)

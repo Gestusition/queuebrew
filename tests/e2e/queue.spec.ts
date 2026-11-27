@@ -39,6 +39,10 @@ const coveredRoutes = [
   "GET /api/simulation",
   "POST /api/simulation",
   "GET /api/simulation/clock",
+  "POST /api/payments",
+  "POST /api/payments/undo",
+  "GET /api/payments/today",
+  "POST /api/simulation/payments",
 ].sort();
 const coveredPages: Record<keyof typeof surfaces, string[]> = {
   ticket: ["/", "/ticket"],
@@ -93,11 +97,16 @@ test.describe.serial("live cafeteria journey", () => {
     expect(await (await request.get(`${apiURL}/api/push/config`)).json()).toEqual({ enabled: false, publicKey: "" });
 
     // Signed-out requests are rejected.
-    for (const path of ["/api/dashboard", "/api/plan", "/plan", "/api/tickets/queue", "/api/simulation", "/api/admin/users"]) {
+    for (const path of ["/api/dashboard", "/api/plan", "/plan", "/api/tickets/queue", "/api/payments/today", "/api/simulation", "/api/admin/users"]) {
       expect((await request.get(`${apiURL}${path}`)).status(), path).toBe(401);
     }
     expect((await request.post(`${apiURL}/api/tickets`, { data: {} })).status()).toBe(401);
     expect((await request.post(`${apiURL}/api/observations`, { data: { arrivals: 1 } })).status()).toBe(401);
+    expect((await request.post(`${apiURL}/api/payments`, { data: { partySize: 1 } })).status()).toBe(401);
+    expect((await request.post(`${apiURL}/api/payments/undo`)).status()).toBe(401);
+    const simulatedPayments = { eventId: crypto.randomUUID(), payments: [{ paidAt: new Date().toISOString(), partySize: 1 }] };
+    expect((await request.post(`${apiURL}/api/simulation/payments`, { data: simulatedPayments })).status(), "the circuit needs the sensor token").toBe(401);
+    expect((await request.post(`${apiURL}/api/simulation/payments`, { data: simulatedPayments, headers: SENSOR })).status(), "only while simulation mode is on").toBe(409);
 
     // Google flows are unavailable without configured clients.
     expect((await request.get(`${apiURL}/api/auth/google/login?origin=${encodeURIComponent(surfaces.ticket)}`, { maxRedirects: 0 })).status()).toBe(503);
@@ -114,6 +123,24 @@ test.describe.serial("live cafeteria journey", () => {
       expect((await (await student.get("/api/dashboard")).json())).toMatchObject({ hasData: false, waitingTickets: 0 });
       expect((await student.get("/api/tickets/queue")).status()).toBe(403);
       expect((await student.get("/api/plan")).status()).toBe(403);
+      expect((await student.get("/api/payments/today")).status()).toBe(403);
+      expect((await student.post("/api/payments", { data: { partySize: 1 } })).status()).toBe(403);
+      expect((await student.post("/api/payments/undo")).status()).toBe(403);
+      expect(await (await admin.get("/api/payments/today")).json()).toEqual({
+        payments: 0,
+        peopleServed: 0,
+        lastPaymentAt: null,
+        occupancy: 0,
+        undoAvailable: false,
+        maxPartySize: 10,
+        mode: "live",
+      });
+      expect((await admin.post("/api/payments/undo")).status(), "nothing to undo yet").toBe(409);
+      for (const partySize of [0, 11, 1.5, "2"]) {
+        const invalid = await admin.post("/api/payments", { data: { partySize } });
+        expect(invalid.status(), `party size ${partySize}`).toBe(400);
+        expect(await invalid.text()).toContain("Invalid payment");
+      }
       expect((await student.post("/api/admin/config", { data: config.profile })).status()).toBe(403);
 
       for (const path of ["/api/plan", "/plan"]) {
@@ -262,15 +289,12 @@ test.describe.serial("live cafeteria journey", () => {
   test("students join, staff call and complete, and a student cancels on mobile", async ({ browser }) => {
     const first = await browser.newContext();
     const second = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-    const staff = await browser.newContext();
     const observer = await apiAs(ADMIN, "admin");
     try {
       await signIn(first, "first@queuebrew.test", "student");
       await signIn(second, "second@queuebrew.test", "student");
-      await signIn(staff, "server@queuebrew.test", "staff");
       const firstPage = await first.newPage();
       const secondPage = await second.newPage();
-      const staffPage = await staff.newPage();
 
       await firstPage.goto(surfaces.ticket);
       await expect(firstPage.getByText("Sensor count unavailable.", { exact: false })).toBeVisible();
@@ -293,21 +317,17 @@ test.describe.serial("live cafeteria journey", () => {
       expect((await second.request.get(`${surfaces.ticket}/api/tickets/${firstID}`)).status(), "students cannot read other tickets").toBe(404);
       expect((await second.request.post(`${surfaces.ticket}/api/tickets/${firstID}/cancel`)).status()).toBe(404);
 
-      await staffPage.goto(surfaces.staff);
-      await expect(staffPage.getByRole("heading", { name: "Active tickets" })).toBeVisible();
-      await expect(staffPage.getByText(`#${firstTicket.number}`)).toBeVisible();
-      await expect(staffPage.getByText(`#${secondTicket.number}`)).toBeVisible();
-      await staffPage.reload();
-      await expect(staffPage.getByText(`#${secondTicket.number}`)).toBeVisible();
+      const queue = await (await observer.get("/api/tickets/queue")).json();
+      expect(queue.tickets.map((ticket: { id: string }) => ticket.id)).toEqual([firstID, secondID]);
 
-      await staffPage.getByRole("button", { name: "Call next" }).click();
+      expect((await observer.post("/api/tickets/next")).status()).toBe(200);
       await expect.poll(async () => (await (await observer.get(`/api/tickets/${firstID}`)).json()).status).toBe("called");
       await expect.poll(async () => (await (await observer.get(`/api/tickets/${secondID}`)).json()).status).toBe("waiting");
       expect((await first.request.post(`${surfaces.ticket}/api/tickets/${firstID}/cancel`)).status()).toBe(409);
       await expect(firstPage.locator("[data-status='called']")).toHaveText("It's your turn", { timeout: 10_000 });
       await expect(secondPage.locator("[data-status='waiting']")).toHaveText("0 ahead of you", { timeout: 10_000 });
 
-      await staffPage.getByRole("button", { name: "Complete" }).click();
+      expect((await observer.post(`/api/tickets/${firstID}/complete`)).status()).toBe(200);
       await expect(firstPage.locator("[data-status='completed']")).toHaveText("Service complete", { timeout: 10_000 });
       const completed = await (await observer.get(`/api/tickets/${firstID}`)).json();
       expect(completed.completedAt).toBeTruthy();
@@ -320,7 +340,7 @@ test.describe.serial("live cafeteria journey", () => {
       expect((await (await observer.get(`/api/tickets/${secondID}`)).json()).status).toBe("cancelled");
       await expect.poll(async () => (await (await observer.get("/api/dashboard")).json()).waitingTickets).toBe(0);
     } finally {
-      await Promise.all([first.close(), second.close(), staff.close(), observer.dispose()]);
+      await Promise.all([first.close(), second.close(), observer.dispose()]);
     }
   });
 
@@ -486,6 +506,120 @@ test.describe.serial("live cafeteria journey", () => {
     }
   });
 
+  test("staff record payments at the register, including a group, and can undo the last one", async ({ browser }, testInfo) => {
+    const staff = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const other = await apiAs("other-register@queuebrew.test", "staff");
+    try {
+      await signIn(staff, "cashier@queuebrew.test", "staff");
+      const page = await staff.newPage();
+      await page.goto(surfaces.staff);
+      await expect(page.getByRole("heading", { name: "Register" })).toBeVisible();
+      const stat = (label: string) => page.locator("section div").filter({ has: page.getByText(label, { exact: true }) }).locator("strong");
+      await expect(stat("Served today")).toHaveText("0");
+      await expect(stat("Last payment")).toHaveText("None yet");
+      await expect(page.getByRole("button", { name: "Undo last payment" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Decrease party size" })).toBeDisabled();
+
+      await page.getByRole("button", { name: "Payment done" }).click();
+      await expect(page.getByRole("status")).toHaveText("Payment recorded for 1 person.");
+      await expect(stat("Served today")).toHaveText("1");
+      await expect(stat("Last payment")).toHaveText(/^\d{2}:\d{2}$/);
+
+      for (let press = 0; press < 2; press += 1) await page.getByRole("button", { name: "Increase party size" }).click();
+      await expect(page.locator("[data-party-size]")).toHaveText("3");
+      await page.getByRole("button", { name: "Payment done" }).click();
+      await expect(page.getByRole("status")).toHaveText("Payment recorded for 3 people.");
+      await expect(page.locator("[data-party-size]"), "the party size resets after each payment").toHaveText("1");
+      await expect(stat("Served today")).toHaveText("4");
+      await hideDevOverlay(page);
+      await page.screenshot({ path: testInfo.outputPath("staff-payments.png"), fullPage: true });
+
+      // Undo removes only the caller's latest payment.
+      expect((await other.post("/api/payments/undo")).status(), "another register has nothing to undo").toBe(409);
+      await page.getByRole("button", { name: "Undo last payment" }).click();
+      await expect(page.getByRole("status")).toHaveText("Removed the last payment (3 people).");
+      await expect(stat("Served today")).toHaveText("1");
+      const summary = await (await staff.request.get(`${surfaces.staff}/api/payments/today`)).json();
+      expect(summary).toMatchObject({ payments: 1, peopleServed: 1, mode: "live" });
+
+      // A retried press with the same event id is counted once.
+      const eventId = crypto.randomUUID();
+      expect((await other.post("/api/payments", { data: { partySize: 2, eventId } })).status()).toBe(201);
+      const retry = await other.post("/api/payments", { data: { partySize: 2, eventId } });
+      expect(retry.status()).toBe(200);
+      expect(await retry.json()).toEqual({ duplicate: true });
+      expect((await (await other.get("/api/payments/today")).json()).peopleServed).toBe(3);
+    } finally {
+      await Promise.all([staff.close(), other.dispose()]);
+    }
+  });
+
+  test("payments matched first in, first out to entrance counts give measured waits", async ({ request }) => {
+    const admin = await apiAs(ADMIN, "admin");
+    try {
+      const control = async (data: object) => {
+        const response = await admin.post("/api/simulation", { data });
+        expect(response.status()).toBe(200);
+        return response.json();
+      };
+      // A fresh, paused simulated day keeps the arithmetic exact.
+      await control({ enabled: true });
+      const status = await control({ action: "next-day", paused: true });
+      const clock = new Date(status.clock).getTime();
+      const at = (minutes: number) => new Date(clock + minutes * 60_000).toISOString();
+      const before = (await (await request.get(`${apiURL}/health`)).json()).samples;
+      expect(before, "a new simulated day starts without payments").toBe(0);
+
+      for (const [arrivals, minutes] of [[3, -10], [2, -9]]) {
+        const crossing = await request.post(`${apiURL}/api/observations`, {
+          data: { arrivals, eventId: crypto.randomUUID(), source: "simulation", recordedAt: at(minutes) },
+          headers: SENSOR,
+        });
+        expect(crossing.status()).toBe(201);
+      }
+      const batch = { eventId: crypto.randomUUID(), payments: [{ paidAt: at(-8), partySize: 1 }, { paidAt: at(-6), partySize: 2 }] };
+      const posted = await request.post(`${apiURL}/api/simulation/payments`, { data: batch, headers: SENSOR });
+      expect(posted.status()).toBe(201);
+      expect(await posted.json()).toEqual({ inserted: 2 });
+      const repeated = await request.post(`${apiURL}/api/simulation/payments`, { data: batch, headers: SENSOR });
+      expect(await repeated.json(), "retried batches are deduplicated").toEqual({ duplicate: true });
+      const stale = await request.post(`${apiURL}/api/simulation/payments`, {
+        data: { eventId: crypto.randomUUID(), payments: [{ paidAt: at(-60 * 25), partySize: 1 }] },
+        headers: SENSOR,
+      });
+      expect(stale.status(), "paidAt must fall within the simulated day").toBe(400);
+
+      // A group of two pays at the register on the paused simulated clock.
+      const group = await admin.post("/api/payments", { data: { partySize: 2, eventId: crypto.randomUUID() } });
+      expect(group.status()).toBe(201);
+      expect(new Date((await group.json()).paidAt).getTime()).toBe(clock);
+      expect(await (await admin.get("/api/payments/today")).json()).toMatchObject({
+        payments: 3,
+        peopleServed: 5,
+        occupancy: 5,
+        undoAvailable: true,
+        mode: "simulation",
+      });
+
+      // Toggling the mode retrains: arrivals at -10, -10, -10, -9, -9 paid at -8, -6, -6, 0, 0.
+      await control({ enabled: false });
+      await control({ enabled: true });
+      expect((await (await request.get(`${apiURL}/health`)).json()).samples).toBe(5);
+
+      expect((await admin.post("/api/payments/undo")).status()).toBe(200);
+      expect(await (await admin.get("/api/payments/today")).json()).toMatchObject({ payments: 2, peopleServed: 3, undoAvailable: false });
+      await control({ enabled: false });
+      await control({ enabled: true });
+      expect((await (await request.get(`${apiURL}/health`)).json()).samples).toBe(3);
+
+      await control({ paused: false });
+      await control({ enabled: false });
+      expect((await (await admin.get("/api/payments/today")).json()).mode, "simulated payments stay in simulation").toBe("live");
+    } finally {
+      await admin.dispose();
+    }
+  });
+
   test("ticket, staff, and sign-in pages fit phone and desktop layouts and pass accessibility checks", async ({ browser }, testInfo) => {
     async function audit(page: Page, label: string) {
       const horizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -521,8 +655,8 @@ test.describe.serial("live cafeteria journey", () => {
       await expect(page.locator("[data-status='waiting']")).toHaveText("0 ahead of you");
       await audit(page, "ticket-active");
       await page.goto(surfaces.staff);
-      await expect(page.getByRole("heading", { name: "Active tickets" })).toBeVisible();
-      await audit(page, "staff-active");
+      await expect(page.getByRole("heading", { name: "Register" })).toBeVisible();
+      await audit(page, "staff-register");
     } finally {
       await mobile.close();
     }

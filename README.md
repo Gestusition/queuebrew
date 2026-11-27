@@ -70,7 +70,7 @@ Plain HTTP on a LAN address has two browser limits: Google does not accept LAN I
 | Role | Access |
 | --- | --- |
 | Student | Ticket app: one active ticket, only their own tickets |
-| Staff | Student access plus the staff console (call and complete tickets) and plan/prediction data |
+| Staff | Student access plus the staff console (record register payments) and plan/prediction data |
 | Admin | Everything, including the cafeteria profile, roles, and simulation controls |
 
 Emails in `ADMIN_EMAILS` are created as admins the first time the API starts; after that, roles are managed in Admin settings, including those accounts. Admins also have every staff permission. Other accounts start as students; admins promote them in **Admin → Settings → People and roles**, also before their first sign-in. `ALLOWED_EMAIL_DOMAINS` can restrict sign-in to school domains. Sessions are HttpOnly cookies valid for `SESSION_DAYS` (7 by default). Cookies are scoped to the host, so one sign-in covers all three ports.
@@ -93,11 +93,11 @@ The API limits requests per minute in memory, separately for each scope. A reque
 | Sign-in | Google redirect start and callback, device sign-in start, test sign-in | Client address, plus a shared cap for all clients | 30, shared 600 |
 | Device poll | `POST /api/auth/device/poll` | Client address | 120 |
 | Ticket actions | Take, cancel, and push subscription | Signed-in user | 20 |
-| Staff actions | Call next, complete | Signed-in user | 120 |
+| Staff actions | Call next, complete, record and undo payments | Signed-in user | 120 |
 | Admin changes | Profile, roles, simulation controls | Signed-in user | 60 |
 | Heavy reads | Dashboard, plan, prediction, Arena export | Signed-in user | 300 |
 
-The sensor bridge and the virtual circuit (`POST /api/observations`, `GET /api/simulation/clock`) are not limited, so a fast simulation clock keeps working; they already require the sensor token. Session checks, configuration, health, and the simulation status read by the admin pages each second are not limited either.
+The sensor bridge and the virtual circuit (`POST /api/observations`, `GET /api/simulation/clock`, `POST /api/simulation/payments`) are not limited, so a fast simulation clock keeps working; they already require the sensor token. Session checks, configuration, health, and the simulation status read by the admin pages each second are not limited either.
 
 Browsers reach the API through the Next.js `/api` proxy, so the sign-in scopes use the last `X-Forwarded-For` address when the direct peer is a loopback or private address. A client can set that header itself, which is why the sign-in scope also has a shared cap. Many students on one campus network may share an address; raise `RATE_LIMIT_AUTH_PER_MINUTE` if sign-ins at the lunch peak are refused. Counters reset when the API restarts and are not shared between API processes.
 
@@ -151,7 +151,7 @@ Default development settings work without an `.env` file. For custom settings, c
 | `NEXT_PUBLIC_POLL_INTERVAL_MS` | Browser refresh interval; 5000 by default. |
 | `RATE_LIMIT_ENABLED` | Request limits described in [Rate limits](#rate-limits); on by default. |
 | `RATE_LIMIT_AUTH_PER_MINUTE`, `RATE_LIMIT_AUTH_TOTAL_PER_MINUTE`, `RATE_LIMIT_DEVICE_POLL_PER_MINUTE`, `RATE_LIMIT_TICKET_WRITES_PER_MINUTE`, `RATE_LIMIT_STAFF_WRITES_PER_MINUTE`, `RATE_LIMIT_ADMIN_WRITES_PER_MINUTE`, `RATE_LIMIT_READS_PER_MINUTE` | Requests per minute for each scope; defaults 30, 600, 120, 20, 120, 60, and 300. |
-| `RETRAIN_INTERVAL_SECONDS`, `MIN_TRAINING_SAMPLES`, `BOOSTING_MIN_SAMPLES`, `MIN_SERVICE_SAMPLES`, `HISTORY_DAYS`, `MAX_OCCUPANCY`, `ALERT_COOLDOWN_MINUTES`, `SESSION_DAYS` | Operational limits; defaults 60, 10, 80, 10, 30, 1000, 30, and 7. |
+| `RETRAIN_INTERVAL_SECONDS`, `MIN_TRAINING_SAMPLES`, `BOOSTING_MIN_SAMPLES`, `MIN_SERVICE_SAMPLES`, `HISTORY_DAYS`, `MAX_OCCUPANCY`, `ALERT_COOLDOWN_MINUTES`, `SESSION_DAYS`, `MAX_PARTY_SIZE` | Operational limits; defaults 60, 10, 80, 10, 30, 1000, 30, 7, and 10. |
 
 ## Ticket behavior
 
@@ -196,11 +196,13 @@ Open [Swagger UI](http://localhost:8080/docs) on the local API for schemas. Brow
 | `POST /api/tickets/{id}/subscription` | Subscribe a ticket to turn notifications | Owner |
 | `GET /api/push/config` | Web Push availability and public key | Public |
 | `GET /api/tickets/queue`, `POST /api/tickets/next`, `POST /api/tickets/{id}/complete` | Staff queue actions | Staff |
+| `POST /api/payments`, `POST /api/payments/undo`, `GET /api/payments/today` | Record a register payment (with party size), undo your latest within two minutes, today's register summary | Staff |
 | `GET /api/predict`, `GET /api/plan`, `GET /api/arena.csv` (and unprefixed aliases) | Prediction, staffing plan, Arena export | Staff |
 | `GET /api/simulation` | Simulated clock and circuit status | Staff |
 | `POST /api/simulation` | Speed, pause, restart day, next service day | Admin |
 | `GET /api/simulation/clock` | Clock for the virtual circuit | Sensor token |
 | `POST /api/observations` | Sensor crossings; `recordedAt` only in simulation mode | Sensor token |
+| `POST /api/simulation/payments` | Register payments from the virtual circuit | Sensor token, simulation mode |
 | `POST /api/admin/config` | Save the cafeteria profile | Admin |
 | `GET /api/admin/users`, `POST /api/admin/users` | List people and set roles | Admin |
 
@@ -208,9 +210,11 @@ Open [Swagger UI](http://localhost:8080/docs) on the local API for schemas. Brow
 
 ## Model assumptions and limits
 
+Waits are measured at the only register: staff press **Payment done** in the staff console each time a customer, or a group paying together (party size), pays. Payments are matched first in, first out to the entrance counts of the same local day, so each paying person gives one wait from their arrival to the payment; waits over 180 minutes are dropped, and matching stops for the day when the entrance counts run out. When the payer arrived before the previous payment, the gap between the two payments divided by the party size is one service time. In simulation mode the virtual circuit records a payment whenever a customer leaves the last station. Missed or double entrance counts shift the matching, so measured waits are only as accurate as the sensor calibration and the staff presses.
+
 The learned wait model needs `MIN_TRAINING_SAMPLES` measured waits (10 by default). It uses linear regression below `BOOSTING_MIN_SAMPLES` (80) and histogram gradient boosting from there. The latest samples are held out for MAE before refitting on all samples. Features are occupancy at arrival, local hour, weekday, and one indicator per profile menu category, in the profile's time zone.
 
-Staff planning uses arrivals from the last `HISTORY_DAYS` days and measured service durations (or, until `MIN_SERVICE_SAMPLES` exist, the slowest station mean from the cafeteria profile) for the profile's open hours, and searches up to the profile's staff maximum for the target wait and utilization. M/M/c assumes Poisson arrivals, exponential service, and equivalent servers. The simulation is a model-based comparison, not an Arena validation result. Until the learned model is ready, the estimated wait is the larger of the M/M/c wait and the time to serve the people already in line at the slowest station. Demo mode cannot make the live model ready.
+Staff planning uses arrivals from the last `HISTORY_DAYS` days and measured service durations (from payment intervals) (or, until `MIN_SERVICE_SAMPLES` exist, the slowest station mean from the cafeteria profile) for the profile's open hours, and searches up to the profile's staff maximum for the target wait and utilization. M/M/c assumes Poisson arrivals, exponential service, and equivalent servers. The simulation is a model-based comparison, not an Arena validation result. Until the learned model is ready, the estimated wait is the larger of the M/M/c wait and the time to serve the people already in line at the slowest station. Demo mode cannot make the live model ready.
 
 ## Sensor setup
 

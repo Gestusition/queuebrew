@@ -9,6 +9,7 @@ import datamode
 from cafeteria import get_profile
 from config import BOOSTING_MIN_SAMPLES, HISTORY_DAYS, MIN_SERVICE_SAMPLES, MIN_TRAINING_SAMPLES
 from database import connection
+from payments import measured_waits
 from queue_model import recommend_servers
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.linear_model import LinearRegression
@@ -48,21 +49,15 @@ def retrain() -> None:
                WHERE source = ? AND observed_wait_minutes IS NOT NULL""",
             (datamode.observation_source(),),
         ).fetchall()
-        tickets = db.execute(
-            """SELECT queue_at_arrival, created_at, called_at,
-                      COALESCE(menu_category, '') AS menu_category
-               FROM tickets WHERE called_at IS NOT NULL AND mode = ?""",
-            (datamode.current_mode(),),
-        ).fetchall()
+        # Waits measured from register payments matched to entrance arrivals.
+        payment_waits, _ = measured_waits(db, datamode.current_mode(), local_time)
 
     samples = []
     for row in observations:
         event = parse_time(row["recorded_at"])
         samples.append((event, int(row["occupancy"]), row["menu_category"], float(row["observed_wait_minutes"])))
-    for row in tickets:
-        event = parse_time(row["created_at"])
-        wait = (parse_time(row["called_at"]) - event).total_seconds() / 60
-        samples.append((event, int(row["queue_at_arrival"]), row["menu_category"], wait))
+    for arrived_at, queue, wait in payment_waits:
+        samples.append((parse_time(clock.iso(arrived_at)), queue, "", wait))
     samples.sort(key=lambda sample: sample[0])
 
     if len(samples) < MIN_TRAINING_SAMPLES:
@@ -136,11 +131,7 @@ def capacity_plan() -> dict:
                WHERE source = ? AND service_seconds IS NOT NULL""",
             (datamode.observation_source(),),
         ).fetchall()
-        completed_tickets = db.execute(
-            """SELECT called_at, completed_at FROM tickets
-               WHERE completed_at IS NOT NULL AND called_at IS NOT NULL AND mode = ?""",
-            (datamode.current_mode(),),
-        ).fetchall()
+        _, payment_service = measured_waits(db, datamode.current_mode(), local_time, cutoff)
 
     totals = defaultdict(float)
     days = defaultdict(set)
@@ -149,9 +140,7 @@ def capacity_plan() -> dict:
         totals[event.hour] += int(row["arrivals"])
         days[event.hour].add(event.date())
     seconds = [float(row["service_seconds"]) for row in service_observations]
-    seconds.extend(
-        (parse_time(row["completed_at"]) - parse_time(row["called_at"])).total_seconds() for row in completed_tickets
-    )
+    seconds.extend(payment_service)
     seconds = [value for value in seconds if 0 < value <= 3600]
     service_mean = sum(seconds) / len(seconds) if len(seconds) >= MIN_SERVICE_SAMPLES else None
     service_source = "measured"

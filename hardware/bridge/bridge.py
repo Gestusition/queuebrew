@@ -53,17 +53,25 @@ def api_request(path: str, body: dict | None = None):
     )
 
 
-def post_observation(body: dict) -> None:
-    with urllib.request.urlopen(api_request("/api/observations", body), timeout=5) as response:
+def post_json(path: str, body: dict) -> None:
+    with urllib.request.urlopen(api_request(path, body), timeout=5) as response:
         if response.status not in (200, 201):
             raise RuntimeError(f"API returned {response.status}")
 
 
-def deliver(body: dict, label: str) -> bool:
-    """Send one observation with bounded retries; the event id stays the same across retries."""
+def post_observation(body: dict) -> None:
+    post_json("/api/observations", body)
+
+
+def post_payments(body: dict) -> None:
+    post_json("/api/simulation/payments", body)
+
+
+def deliver(body: dict, label: str, send=None) -> bool:
+    """Send one request with bounded retries; the event id stays the same across retries."""
     for attempt in range(5):
         try:
-            post_observation(body)
+            (send or post_observation)(body)
             print(f"Accepted: {label}", flush=True)
             return True
         except NETWORK_ERRORS as error:
@@ -216,6 +224,14 @@ def run_simulation(stop: Event | None = None, poll_seconds: float = 0.5) -> None
                 "recordedAt": max(item[0] for item in readings).isoformat(),
             }
             deliver(body, f"+{arrivals} / -{departures} at {body['recordedAt'][11:19]} UTC")
+        payments = circuit.take_payments()
+        if payments:
+            # Posted after the crossings so every payment has its arrival recorded first.
+            batch = {
+                "eventId": str(uuid.uuid4()),
+                "payments": [{"paidAt": moment.isoformat(), "partySize": 1} for moment in payments],
+            }
+            deliver(batch, f"{len(payments)} payment(s)", post_payments)
         stop.wait(poll_seconds)
 
 

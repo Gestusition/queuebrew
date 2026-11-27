@@ -58,6 +58,8 @@ MIN_SERVICE_SAMPLES = env_int("MIN_SERVICE_SAMPLES", 10, 1, 100000)
 BOOSTING_MIN_SAMPLES = env_int("BOOSTING_MIN_SAMPLES", 80, 10, 1000000)
 HISTORY_DAYS = env_int("HISTORY_DAYS", 30, 1, 3650)
 MAX_OCCUPANCY = env_int("MAX_OCCUPANCY", 1000, 1, 100000)
+# Largest group staff can record with one "Payment done" press (the database allows up to 50).
+MAX_PARTY_SIZE = env_int("MAX_PARTY_SIZE", 10, 1, 50)
 ALERT_COOLDOWN_MINUTES = env_int("ALERT_COOLDOWN_MINUTES", 30, 0, 1440)
 SESSION_DAYS = env_int("SESSION_DAYS", 7, 1, 90)
 # Per-minute request limits for sign-in and user actions; see ratelimit.py for the scopes.

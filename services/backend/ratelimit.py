@@ -2,7 +2,7 @@
 
 Limits are kept per API process, which matches the single uvicorn worker in Compose. They are
 deliberately not applied to the sensor bridge or the virtual circuit (`/api/observations`,
-`/api/simulation/clock`): those already require the sensor token, and simulation mode can post
+`/api/simulation/clock`, `/api/simulation/payments`): those already require the sensor token, and simulation mode can post
 many events per second when the clock runs fast.
 
 Sign-in routes have no user yet, so they are keyed by client address. Browsers reach FastAPI

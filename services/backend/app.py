@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 import datamode
@@ -13,10 +14,23 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
-from notifications import router as push_router
 from observations import limit_heavy_read
 from observations import router as observations_router
-from tickets import router as tickets_router
+from payments import router as payments_router
+
+
+class IdleCircuitLogFilter(logging.Filter):
+    """Hide the virtual circuit's idle polls while simulation mode is off."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) == 5:
+            path, status = args[2], args[4]
+            return not (status == 409 and str(path).startswith("/api/simulation/clock"))
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(IdleCircuitLogFilter())
 
 
 async def periodic_retraining() -> None:
@@ -54,7 +68,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="QueueBrew API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[FRONTEND_ORIGIN] + (["http://127.0.0.1:3000"] if FRONTEND_ORIGIN == "http://localhost:3000" else []),
+    allow_origins=[FRONTEND_ORIGIN] + (["http://127.0.0.1:3001"] if FRONTEND_ORIGIN == "http://localhost:3001" else []),
     allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
@@ -62,8 +76,7 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(simulation.router)
 app.include_router(observations_router)
-app.include_router(tickets_router)
-app.include_router(push_router)
+app.include_router(payments_router)
 
 
 @app.exception_handler(HTTPException)
@@ -86,10 +99,8 @@ async def validation_error(request: Request, error: RequestValidationError):
         detail = (
             "Invalid observation"
             if path == "/api/observations"
-            else "Invalid push subscription"
-            if path.endswith("/subscription")
-            else "Invalid ticket"
-            if path.startswith("/api/tickets")
+            else "Invalid payment"
+            if path.startswith(("/api/payments", "/api/simulation/payments"))
             else "Invalid request"
         )
         return PlainTextResponse(f"{detail}\n", status_code=400)

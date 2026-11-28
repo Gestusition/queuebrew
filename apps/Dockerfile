@@ -1,17 +1,16 @@
-# Builds one QueueBrew web surface (ticket, staff, or admin) from the Bun workspace.
-# Build from the repository root: docker build -f apps/Dockerfile --build-arg APP=ticket .
+# Builds one QueueBrew web surface (staff or admin) from the Bun workspace.
+# Build from the repository root: docker build -f apps/Dockerfile --build-arg APP=staff .
 FROM oven/bun:1.4.2 AS base
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY apps/admin/package.json apps/admin/
 COPY apps/staff/package.json apps/staff/
-COPY apps/ticket/package.json apps/ticket/
 COPY packages/shared/package.json packages/shared/
 COPY tests/e2e/package.json tests/e2e/
 RUN bun install --frozen-lockfile
 COPY packages packages
 COPY apps apps
-ARG APP=ticket
+ARG APP=staff
 ENV APP=${APP}
 WORKDIR /app/apps/${APP}
 

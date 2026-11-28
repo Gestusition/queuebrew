@@ -1,7 +1,6 @@
 import "./globals.css";
 import "@queuebrew/shared/base.css";
 import type { Metadata } from "next";
-import { ServiceWorker } from "@queuebrew/shared/ServiceWorker";
 
 export const metadata: Metadata = {
   title: "QueueBrew Admin",
@@ -12,7 +11,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body><ServiceWorker />{children}</body>
+      <body>{children}</body>
     </html>
   );
 }

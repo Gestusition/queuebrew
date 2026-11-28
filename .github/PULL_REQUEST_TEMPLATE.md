@@ -14,8 +14,8 @@
 
 ## Scope
 
-- [ ] Web app (dashboard, ticket, staff, styling)
-- [ ] FastAPI (observations, tickets, predictions, notifications)
+- [ ] Web app (dashboard, staff, styling)
+- [ ] FastAPI (observations, payments, predictions, notifications)
 - [ ] SQLite schema or data handling
 - [ ] Arduino firmware
 - [ ] Serial bridge
@@ -30,7 +30,7 @@
 - [ ] Web build (`bun run build` from the repository root)
 - [ ] Backend Ruff check and format check
 - [ ] Backend syntax and import checks
-- [ ] Relevant ticket, sensor, prediction, or notification flow checked manually
+- [ ] Relevant payment, sensor, prediction, or notification flow checked manually
 - [ ] Docker image builds, when Docker or deployment configuration changed
 - [ ] Real hardware, browser push, Pushover, or Arena validation, when relevant
 

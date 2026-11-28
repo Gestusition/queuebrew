@@ -4,7 +4,9 @@ It stands in for the Arduino and its two HC-SR04 sensors. Customers arrive with 
 time-varying Poisson process shaped by the cafeteria profile, pass the service
 stations in order (for example soup and rice, main dish, payment), and leave. The
 entrance sensor reports each arrival and the exit sensor reports each departure,
-with configurable missed and double counts. Arrival shares, weekday demand, wet
+with configurable missed and double counts. When a customer leaves the last station
+(the register), the circuit also records a payment, as staff would with "Payment done";
+payments are not affected by the sensor miss and double-count rates. Arrival shares, weekday demand, wet
 dish share, and station staffing come from the cafeteria profile, whose defaults
 follow the Industrial Engineering hand-off (Arena-style discrete-event model).
 """
@@ -50,6 +52,8 @@ class VirtualCircuit:
         self.clock: datetime | None = None
         self.in_system: set[int] = set()
         self.customers: dict[int, Customer] = {}
+        # Register payment times (party size 1) not yet taken by the bridge.
+        self.payments: list[datetime] = []
         self.apply_profile(profile)
 
     def apply_profile(self, profile: dict) -> None:
@@ -175,6 +179,7 @@ class VirtualCircuit:
                 else:
                     self.in_system.discard(customer_id)
                     self.customers.pop(customer_id, None)
+                    self.payments.append(moment)
                     readings += self.sensor(moment, 0, 1)
         self.clock = max(self.clock or until, until)
         return readings
@@ -184,6 +189,11 @@ class VirtualCircuit:
         readings = [(moment, 0, 1) for _ in self.in_system]
         self.reset(moment)
         return readings
+
+    def take_payments(self) -> list[datetime]:
+        """Return and clear the payments recorded since the last call."""
+        payments, self.payments = self.payments, []
+        return payments
 
     @property
     def people_inside(self) -> int:

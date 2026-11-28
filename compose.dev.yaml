@@ -17,36 +17,6 @@ services:
         - action: rebuild
           path: ./services/backend/Dockerfile
 
-  ticket:
-    develop:
-      watch:
-        - action: sync
-          path: ./apps/ticket
-          target: /app/apps/ticket
-          initial_sync: true
-          ignore:
-            - node_modules/
-            - .next/
-            - package.json
-            - next.config.ts
-            - .env
-            - .env.*
-        - action: sync
-          path: ./packages/shared/src
-          target: /app/packages/shared/src
-          initial_sync: true
-        - action: sync+restart
-          path: ./apps/ticket/next.config.ts
-          target: /app/apps/ticket/next.config.ts
-        - action: rebuild
-          path: ./apps/ticket/package.json
-        - action: rebuild
-          path: ./packages/shared/package.json
-        - action: rebuild
-          path: ./bun.lock
-        - action: rebuild
-          path: ./apps/Dockerfile
-
   staff:
     develop:
       watch:

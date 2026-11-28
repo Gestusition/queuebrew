@@ -15,7 +15,6 @@ export type Dashboard = {
   recordedAt: string | null;
   dataSource: string;
   hasData: boolean;
-  waitingTickets: number;
   prediction: Prediction | null;
   trend: TrendPoint[];
   heatmap: HeatCell[];

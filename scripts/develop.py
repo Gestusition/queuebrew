@@ -4,7 +4,7 @@ The USB bridge and the virtual circuit both run. The virtual circuit stays idle 
 admin turns on simulation mode in Admin settings.
 
 Options:
-  --lan       Publish the ticket, staff, and admin apps on this computer's network
+  --lan       Publish the staff and admin apps on this computer's network
               addresses so phones on the same network can open them.
 """
 
@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "hardware" / "bridge"))
 from dev import stop_process, watch_bridge
 
 COMPOSE = ["docker", "compose", "-f", "compose.yaml", "-f", "compose.dev.yaml"]
-SURFACES = (("Ticket", 3000), ("Staff", 3001), ("Admin", 3002))
+SURFACES = (("Staff", 3000), ("Admin", 3001))
 
 
 def lan_addresses() -> list[str]:

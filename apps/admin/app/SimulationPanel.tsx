@@ -17,6 +17,12 @@ type SimulationStatus = {
 };
 
 const SPEED_STEPS = [0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 180, 300];
+const SCALE_MARKS = [
+  { speed: 0.25, label: "0.25x" },
+  { speed: 1, label: "Real time" },
+  { speed: 60, label: "60x" },
+  { speed: 300, label: "300x" },
+];
 
 function speedLabel(speed: number): string {
   if (speed === 1) return "Real time (1x)";
@@ -108,14 +114,22 @@ export function SimulationPanel({ compact = false }: { compact?: boolean }) {
       <div className={styles.inset}>
         <div className={styles.metrics}>
           <div className={styles.metric}><span>Simulated time</span><strong>{shownClock}</strong></div>
-          <div className={styles.metric}><span>Speed</span><strong>{status.paused ? "Paused" : speedLabel(SPEED_STEPS[index])}</strong></div>
+          <div className={styles.metric}><span>Speed</span><strong>{speedLabel(SPEED_STEPS[index])}</strong></div>
+          <div className={styles.metric}>
+            <span>Clock</span>
+            <strong className={styles.runState} data-paused={status.paused}>{status.paused ? "Paused" : "Running"}</strong>
+          </div>
         </div>
         <label className={styles.slider}>
           <span>Simulation speed: {speedLabel(SPEED_STEPS[index])}</span>
           <input type="range" min={0} max={SPEED_STEPS.length - 1} step={1} value={index}
             aria-valuetext={speedLabel(SPEED_STEPS[index])}
             onChange={(event) => changeSpeed(Number(event.target.value))} />
-          <span className={styles.sliderScale}><span>0.25x</span><span>Real time</span><span>300x</span></span>
+          <span className={styles.sliderScale} aria-hidden="true">
+            {SCALE_MARKS.map((mark) => (
+              <span key={mark.speed} style={{ left: `${SPEED_STEPS.indexOf(mark.speed) / (SPEED_STEPS.length - 1) * 100}%` }}>{mark.label}</span>
+            ))}
+          </span>
         </label>
         <div className={styles.saveRow}>
           <button type="button" className={styles.primaryButton} onClick={() => void control({ paused: !status.paused })}>
@@ -131,7 +145,7 @@ export function SimulationPanel({ compact = false }: { compact?: boolean }) {
           {message && <p className={styles.status} data-tone="error" role="status">{message}</p>}
         </div>
         {!compact && (
-          <p className={styles.hint}>
+          <p className={styles.simulationNote}>
             The virtual circuit stands in for the USB card: it generates entrance and exit crossings from the cafeteria profile and
             posts them through the bridge. Simulation records are tagged and never mix with live sensor history.
             {!status.circuitConnected && " The circuit starts with bun run dev; run bun run sensor:simulate if the API runs elsewhere."}

@@ -1,7 +1,7 @@
 {
   "name": "QueueBrew Staff",
   "short_name": "QB Staff",
-  "description": "Call and complete cafeteria queue tickets.",
+  "description": "Record cafeteria register payments.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",

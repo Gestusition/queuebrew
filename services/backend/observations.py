@@ -85,9 +85,6 @@ def dashboard(_: dict = Depends(require_user)):
                ORDER BY recorded_at DESC, id DESC LIMIT 1""",
             (source,),
         ).fetchone()
-        waiting_tickets = db.execute(
-            "SELECT COUNT(*) FROM tickets WHERE status = 'waiting' AND mode = ?", (datamode.current_mode(),)
-        ).fetchone()[0]
         result = {
             "occupancy": current_occupancy(db, now, source) if latest else 0,
             "arrivals": int(latest["arrivals"]) if latest else 0,
@@ -96,7 +93,6 @@ def dashboard(_: dict = Depends(require_user)):
             "recordedAt": as_utc(latest["recorded_at"]) if latest else None,
             "dataSource": latest["source"] if latest else "",
             "hasData": latest is not None,
-            "waitingTickets": waiting_tickets,
             "prediction": None,
             "trend": [],
             "heatmap": [],

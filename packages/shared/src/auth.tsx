@@ -19,8 +19,7 @@ type SessionContextValue = SessionState & { refresh: () => Promise<void>; signOu
 const ROLE_RANK: Record<Role, number> = { student: 0, staff: 1, admin: 2 };
 const ROLE_LABEL: Record<Role, string> = { student: "Student", staff: "Staff", admin: "Admin" };
 const SURFACE_COPY: Record<string, string> = {
-  Ticket: "Take a ticket and follow your place in line.",
-  Staff: "Call the next ticket and record completed service.",
+  Staff: "Record each payment at the register.",
   Admin: "Manage the queue, the cafeteria profile, and who has access.",
 };
 const SessionContext = createContext<SessionContextValue | null>(null);

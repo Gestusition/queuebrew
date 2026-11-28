@@ -8,9 +8,8 @@ process.env.QUEUEBREW_E2E_DATA_DIRECTORY = dataDirectory;
 
 export const apiURL = "http://127.0.0.1:18080";
 export const surfaces = {
-  ticket: "http://127.0.0.1:13000",
-  staff: "http://127.0.0.1:13001",
-  admin: "http://127.0.0.1:13002",
+  staff: "http://127.0.0.1:13000",
+  admin: "http://127.0.0.1:13001",
 } as const;
 const repository = resolve(__dirname, "../..");
 
@@ -57,8 +56,6 @@ export default defineConfig({
         FRONTEND_ORIGIN: surfaces.admin,
         PUSHOVER_APP_TOKEN: "",
         PUSHOVER_USER_KEY: "",
-        VAPID_PUBLIC_KEY: "",
-        VAPID_PRIVATE_KEY: "",
         GOOGLE_CLIENT_ID: "",
         GOOGLE_CLIENT_SECRET: "",
         GOOGLE_DEVICE_CLIENT_ID: "",
@@ -69,10 +66,9 @@ export default defineConfig({
         // Every browser and API sign-in in the suite comes from 127.0.0.1, so leave headroom there.
         RATE_LIMIT_ENABLED: "true",
         RATE_LIMIT_AUTH_PER_MINUTE: "60",
-        RATE_LIMIT_TICKET_WRITES_PER_MINUTE: "20",
+        RATE_LIMIT_STAFF_WRITES_PER_MINUTE: "20",
       },
     },
-    webServer("ticket"),
     webServer("staff"),
     webServer("admin"),
   ],

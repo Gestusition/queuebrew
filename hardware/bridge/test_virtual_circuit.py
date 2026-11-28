@@ -76,6 +76,32 @@ class VirtualCircuitTest(unittest.TestCase):
         departures = sum(item[2] for item in readings)
         self.assertNotEqual(arrivals, departures)
 
+    def test_every_customer_who_finishes_pays_once_in_time_order(self):
+        circuit, readings = self.run_day(quiet_sensors(PROFILE))
+        payments = circuit.take_payments()
+        departures = [moment for moment, _, departed in readings if departed]
+        self.assertEqual(payments, departures)
+        self.assertEqual(payments, sorted(payments))
+        self.assertEqual(circuit.take_payments(), [], "taken payments are cleared")
+
+    def test_payments_ignore_sensor_noise(self):
+        noisy = {**PROFILE, "sensorMissRate": 0.3, "sensorDoubleCountRate": 0.2}
+        quiet_circuit, quiet_readings = self.run_day(quiet_sensors(PROFILE), seed=11)
+        noisy_circuit, _ = self.run_day(noisy, seed=11)
+        quiet_arrivals = sum(item[1] for item in quiet_readings)
+        # Everyone who arrives pays exactly once, whatever the sensors miss or double count.
+        self.assertEqual(len(quiet_circuit.take_payments()), quiet_arrivals)
+        self.assertGreater(len(noisy_circuit.take_payments()), 400)
+
+    def test_customers_sent_home_at_closing_do_not_pay(self):
+        circuit = VirtualCircuit(quiet_sensors(PROFILE), seed=5)
+        circuit.reset(MONDAY_OPEN)
+        circuit.advance(MONDAY_OPEN + timedelta(hours=1, minutes=45))
+        paid = len(circuit.take_payments())
+        circuit.close_day(MONDAY_OPEN + timedelta(hours=1, minutes=45))
+        self.assertGreater(paid, 0)
+        self.assertEqual(circuit.take_payments(), [])
+
     def test_closing_the_day_reports_departures_for_everyone_inside(self):
         circuit = VirtualCircuit(quiet_sensors(PROFILE), seed=5)
         circuit.reset(MONDAY_OPEN)
@@ -92,6 +118,7 @@ class SimulationBridgeTest(unittest.TestCase):
         clock = MONDAY_OPEN + timedelta(hours=1)
         stop = Event()
         posted = []
+        paid = []
         responses = iter([
             {"profile": quiet_sensors(PROFILE)},
             {"clock": MONDAY_OPEN.isoformat(), "epoch": 0, "speed": 60, "localClock": "2026-11-16T11:00"},
@@ -107,6 +134,7 @@ class SimulationBridgeTest(unittest.TestCase):
 
         with patch.object(bridge, "fetch_json", side_effect=fake_fetch), \
                 patch.object(bridge, "post_observation", side_effect=posted.append), \
+                patch.object(bridge, "post_payments", side_effect=paid.append), \
                 patch("builtins.print"):
             bridge.run_simulation(stop, poll_seconds=0)
         self.assertEqual(len(posted), 1)
@@ -115,6 +143,16 @@ class SimulationBridgeTest(unittest.TestCase):
         self.assertEqual(body["source"], "simulation")
         self.assertGreater(body["arrivals"], 50)
         self.assertLessEqual(datetime.fromisoformat(body["recordedAt"]), clock)
+
+        # Payments go in one batch per poll, after the crossings, with simulated times.
+        self.assertEqual(len(paid), 1)
+        batch = paid[0]
+        self.assertEqual(set(batch), {"eventId", "payments"})
+        self.assertEqual(len(batch["payments"]), body["departures"])
+        self.assertTrue(all(item["partySize"] == 1 for item in batch["payments"]))
+        times = [datetime.fromisoformat(item["paidAt"]) for item in batch["payments"]]
+        self.assertEqual(times, sorted(times))
+        self.assertLessEqual(times[-1], clock)
 
 
 class SimulationStartupTest(unittest.TestCase):

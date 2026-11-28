@@ -5,7 +5,6 @@
   "workspaces": [
     "apps/admin",
     "apps/staff",
-    "apps/ticket",
     "packages/shared",
     "tests/e2e"
   ],
@@ -18,9 +17,8 @@
     "sensor:bridge": "python hardware/bridge/bridge.py",
     "sensor:bridge:dev": "python hardware/bridge/dev.py",
     "sensor:simulate": "python hardware/bridge/bridge.py --simulate",
-    "typecheck": "bun run --filter '@queuebrew/admin' --filter '@queuebrew/staff' --filter '@queuebrew/ticket' typecheck",
-    "build": "bun run --filter '@queuebrew/admin' --filter '@queuebrew/staff' --filter '@queuebrew/ticket' build",
-    "test:e2e": "bun run --cwd tests/e2e test",
-    "vapid:generate": "docker compose build api && docker compose run --no-deps --rm api python vapid_keys.py"
+    "typecheck": "bun run --filter '@queuebrew/admin' --filter '@queuebrew/staff' typecheck",
+    "build": "bun run --filter '@queuebrew/admin' --filter '@queuebrew/staff' build",
+    "test:e2e": "bun run --cwd tests/e2e test"
   }
 }

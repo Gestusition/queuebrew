@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "QueueBrew Staff",
-  description: "Call and complete cafeteria queue tickets.",
+  description: "Record cafeteria register payments.",
   manifest: "/manifest.webmanifest",
 };
 

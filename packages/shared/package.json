@@ -7,9 +7,7 @@
     "./cafeteria": "./src/cafeteria.ts",
     "./auth": "./src/auth.tsx",
     "./AppHeader": "./src/AppHeader.tsx",
-    "./ServiceWorker": "./src/ServiceWorker.tsx",
     "./StaffConsole": "./src/StaffConsole.tsx",
-    "./TicketView": "./src/TicketView.tsx",
     "./base.css": "./src/base.css"
   },
   "dependencies": {

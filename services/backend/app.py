@@ -2,9 +2,11 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
+import clock
 import datamode
 import model
 import simulation
+import staffing
 import wait_model
 from auth import ensure_bootstrap_admins, limit_admin_write, require_admin
 from auth import router as auth_router
@@ -131,6 +133,8 @@ def cafeteria_config():
 @app.post("/api/admin/config", dependencies=[Depends(limit_admin_write)])
 def update_cafeteria_config(profile: Profile, admin: dict = Depends(require_admin)):
     saved = save_profile(profile, admin["email"])
+    # Automatic plans from today on follow the new profile.
+    staffing.forget_automatic_plans(clock.real_now().astimezone(saved.zone).date())
     return {"profile": saved.model_dump(), "mode": datamode.current_mode()}
 
 

@@ -107,7 +107,8 @@ Operating values live in one profile instead of the code. It is seeded from [`se
 - time zone, opening and closing times (11:30 and 15:00), and named service periods for the dashboard breakdown
 - arrival intervals with relative weights and expected customers per weekday (used by the simulation and demo)
 - the two stations, the serving counter and payment, with their names and usual staff, and the steps at each (soup and rice and the main dish and sides at the counter, payment at the register) with the mean and standard deviation of their service seconds
-- the long wait alert in minutes, shown on the staff console and the admin dashboard
+- the long wait alert in minutes, shown on the staff console and the admin dashboard and used as the target of the automatic shift plan
+- automatic staffing (on by default)
 - simulated sensor miss and double count rates
 
 The defaults follow the Industrial Engineering hand-off: service 11:30 to 15:00, interval weights 100/200/100/60/30/10, 500 customers Monday to Wednesday, 450 Thursday, and 400 Friday. Service times were measured on 27 Nov 2026 with 50 customers per station: soup and rice 14.82 s (standard deviation 2.69), main dish 19.26 s (4.00, wet and dry dishes pooled), and payment 13.62 s (6.85). The cafeteria has one serving counter, where usually two people serve soup, rice, the main dish, and sides, and one register; the usual staff default to 2 and 1. The daily [shift plan](#shift-plan) changes that for given times. From 14:00 to 15:00 the staff take their meal break and one person serves the few customers who come; the model does not simulate breaks, and with about 10 customers in that hour the effect on waits is small.
@@ -155,7 +156,11 @@ The cafeteria has one register. Staff press **Payment done** in the staff consol
 
 ## Shift plan
 
-**Admin → Shifts** holds the plan for one service date: rows of station (serving counter or payment), start, end, and staff (1 to 6), with no overlapping rows at a station. A station without a row keeps its usual staff from the cafeteria profile at that time, which is also the plan of a date nobody saved. A date without a plan offers to copy the latest earlier plan. The wait estimate and, in simulation mode, the virtual circuit read the plan of the current day; live and simulation plans are kept apart. The model was simulated with extra staff only between 12:00 and 13:00 and at most two people on each step, so other plans still get an estimate but with a range warning. The IE's recommended plan S4 is three rows: serving counter 4 from 12:00 to 12:30, serving counter 3 from 12:30 to 13:00, and payment 2 from 12:00 to 12:30. Keep the plan up to date: if staff leave early or arrive late and the plan is not changed, the estimate is wrong in the same direction.
+**Admin → Shifts** holds the plan for one service date: rows of station (serving counter or payment), start, end, and staff (1 to 6), with no overlapping rows at a station. A station without a row keeps its usual staff from the cafeteria profile at that time.
+
+With automatic staffing on (the default), today and later dates get an automatic plan the first time they are needed. For each half-hour from 11:30 to 15:00 it picks the fewest people at the serving counter and the register, never fewer than the usual staff, that keep 90% of that half-hour's customers under the long wait alert. The customers expected that day are the median door entries of earlier days of the same weekday once there are any (days with at least 50 entries), otherwise the profile's count; their spread over the day comes from the last 30 days' entries once 3 days exist, otherwise from the profile's arrival pattern. Eight random days of those arrivals, seeded by the date, are run through the wait model, because evenly spaced arrivals understate queues: in the virtual circuit, a plan built on them left 37% of Monday's 12:30 customers over a 10-minute alert, while the random-day plan kept every half-hour at or under 2.2% on Mondays and Thursdays. The Shifts page shows the suggestion per half-hour: people at the counter (and how they split between soup and rice and the main dish), at the register, the expected entries, and the wait 90% stay under.
+
+An automatic plan is stored for its date, so it does not change during the day. Saving a plan by hand replaces it for that date; **Use automatic plan** goes back. Saving the cafeteria profile, including turning automatic staffing off or on, drops the automatic plans from today on so they follow the new values. With automatic staffing off, a date without a saved plan uses the usual staff, and the page offers to copy the latest plan saved by hand. The wait estimate and, in simulation mode, the virtual circuit read the plan of the current day; live and simulation plans are kept apart. The model was simulated with extra staff only between 12:00 and 13:00 and at most two people on each step, so other plans still get an estimate but with a range warning. The IE's recommended plan S4 is three rows: serving counter 4 from 12:00 to 12:30, serving counter 3 from 12:30 to 13:00, and payment 2 from 12:00 to 12:30. Keep the plan up to date: if staff leave early or arrive late and the plan is not changed, the estimate is wrong in the same direction.
 
 ## Production run
 
@@ -172,7 +177,7 @@ The production project builds the two apps and stores data in `data-production/`
 
 1. Two HC-SR04 sensors at the cafeteria door detect the direction of each passage. The Arduino Nano sketch sends debounced entry and exit events over USB serial.
 2. The bridge adds an event id and posts each event with the sensor token to `POST /api/observations`. FastAPI validates, deduplicates, and stores it with wall time. In simulation mode the virtual circuit replaces the serial port and posts entries to `POST /api/simulation/observations`.
-3. An admin saves the day's shift plan in **Admin → Shifts**.
+3. The day's shift plan is the automatic plan, or one an admin saved in **Admin → Shifts**.
 4. Staff press **Payment done** at the register; in simulation mode the virtual circuit posts payments to `POST /api/simulation/payments`.
 5. Each dashboard and staff console request estimates the queueing time for someone entering now from today's entries and the plan ([Wait model](#wait-model)). With enough presses, today's pace of the line is fitted to the payments first and scales the service times ([Pace calibration](#pace-calibration-from-payment-done-presses)). Exits are stored but not used.
 6. Payments matched first in, first out to the day's entries give measured waits, which **Admin → Model** compares with the estimates, with and without pace.
@@ -199,7 +204,8 @@ Open [Swagger UI](http://localhost:8080/docs) on the local API for schemas. Brow
 | `POST /api/observations` | Door crossings from the sensor bridge, stamped with wall time | Sensor token |
 | `POST /api/simulation/observations`, `POST /api/simulation/payments` | Entries (with simulated `recordedAt`) and register payments from the virtual circuit | Sensor token, simulation mode |
 | `POST /api/admin/config` | Save the cafeteria profile | Admin |
-| `GET /api/admin/shift-plan?date=`, `POST /api/admin/shift-plan` | Read or save the shift plan of a service date | Admin |
+| `GET /api/admin/shift-plan?date=`, `POST /api/admin/shift-plan` | Read the plan of a service date with its source and the automatic suggestion, or save a plan by hand | Admin |
+| `POST /api/admin/shift-plan/auto` | Drop a date's saved plan so the automatic plan applies again | Admin |
 | `GET /api/admin/model` | Estimates with and without pace against waits measured at the register, per half-hour, and the pay ratio | Admin |
 | `GET /api/admin/users`, `POST /api/admin/users` | List people and set roles | Admin |
 

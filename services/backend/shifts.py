@@ -1,9 +1,8 @@
-"""Daily shift plans: how many staff serve at each station, and when.
+"""Shift plan routes: how many staff serve at the serving counter and the register, and when.
 
-Admins enter the plan for a service date in Admin settings. The wait model and the virtual
-circuit read it; a station without a row for some time has its usual staff from the cafeteria
-profile then. Plans are kept per
-data mode, so a simulated day never changes the live plan of the same date.
+A date's plan is the one an admin saved, else the automatic plan (staffing.py), else the usual
+staff of the cafeteria profile. The wait model and the virtual circuit read it. Plans are kept
+per data mode, so a simulated day never changes the live plan of the same date.
 """
 
 import datetime as dt
@@ -13,9 +12,10 @@ from typing import Literal
 
 import clock
 import datamode
+import staffing
 from auth import limit_admin_write, require_admin
 from cafeteria import CLOCK, get_profile, minutes_of
-from database import as_utc, connection, utc_now
+from database import as_utc, connection
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -79,27 +79,22 @@ def staff_now(rows: list[dict], usual_staff: dict[str, int], minute: float) -> d
     return staff
 
 
-def rows_for(db, mode: str, day: dt.date) -> list[dict]:
-    """The saved plan of `day`, or no rows (every station has its usual staff)."""
-    row = db.execute(
-        "SELECT plan FROM shift_plans WHERE service_date = ? AND mode = ?",
-        (day.isoformat(), mode),
-    ).fetchone()
-    return json.loads(row["plan"]) if row else []
+class AutoPlanInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    date: dt.date
 
 
 @router.get("/api/admin/shift-plan")
 def get_shift_plan(date: dt.date | None = Query(default=None), _: dict = Depends(require_admin)):
     mode = datamode.current_mode()
+    profile = get_profile()
     day = date or service_date()
+    rows, source = staffing.resolved_plan(mode, day)
     with connection() as db:
-        saved = db.execute(
-            "SELECT plan, updated_at, updated_by FROM shift_plans WHERE service_date = ? AND mode = ?",
-            (day.isoformat(), mode),
-        ).fetchone()
-        # An unsaved date starts from the most recent earlier plan, so a routine day is one click.
+        saved = staffing.stored_plan(db, mode, day)
+        # An unsaved date can start from the most recent earlier plan an admin saved.
         previous = db.execute(
-            """SELECT service_date, plan FROM shift_plans WHERE mode = ? AND service_date < ?
+            """SELECT service_date, plan FROM shift_plans WHERE mode = ? AND service_date < ? AND source = 'manual'
                ORDER BY service_date DESC LIMIT 1""",
             (mode, day.isoformat()),
         ).fetchone()
@@ -107,24 +102,31 @@ def get_shift_plan(date: dt.date | None = Query(default=None), _: dict = Depends
         "date": day.isoformat(),
         "today": service_date().isoformat(),
         "mode": mode,
-        "saved": saved is not None,
-        "rows": json.loads(saved["plan"]) if saved else [],
-        "updatedAt": as_utc(saved["updated_at"]) if saved else None,
-        "updatedBy": saved["updated_by"] if saved else None,
+        "source": source,
+        "saved": source == "manual",
+        "rows": rows,
+        "updatedAt": as_utc(saved["updated_at"]) if saved and source == "manual" else None,
+        "updatedBy": saved["updated_by"] if saved and source == "manual" else None,
         "previous": {"date": previous["service_date"], "rows": json.loads(previous["plan"])} if previous else None,
         "maxStaff": MAX_STAFF,
+        "autoStaffing": profile.autoStaffing,
+        "suggestion": staffing.cached_suggestion(mode, profile, day),
     }
 
 
 @router.post("/api/admin/shift-plan", dependencies=[Depends(limit_admin_write)])
 def save_shift_plan(payload: ShiftPlanInput, admin: dict = Depends(require_admin)):
-    mode = datamode.current_mode()
     rows = [row.model_dump() for row in payload.rows]
+    staffing.store_plan(datamode.current_mode(), payload.date, rows, "manual", admin["email"])
+    return get_shift_plan(payload.date, admin)
+
+
+@router.post("/api/admin/shift-plan/auto", dependencies=[Depends(limit_admin_write)])
+def use_automatic_plan(payload: AutoPlanInput, admin: dict = Depends(require_admin)):
+    """Drop the date's saved plan, so automatic staffing (when on) plans it again."""
     with connection() as db:
         db.execute(
-            """INSERT INTO shift_plans (service_date, mode, plan, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)
-               ON CONFLICT(service_date, mode) DO UPDATE SET plan = excluded.plan,
-                 updated_at = excluded.updated_at, updated_by = excluded.updated_by""",
-            (payload.date.isoformat(), mode, json.dumps(rows), utc_now(), admin["email"]),
+            "DELETE FROM shift_plans WHERE service_date = ? AND mode = ?",
+            (payload.date.isoformat(), datamode.current_mode()),
         )
     return get_shift_plan(payload.date, admin)

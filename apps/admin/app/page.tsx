@@ -46,6 +46,7 @@ const EMPTY_ESTIMATE: Estimate = {
   payRatio: null,
   paceNote: null,
   staff: { serving: 2, payment: 1 },
+  staffSource: "usual",
   outOfRange: [],
 };
 const EMPTY_DASHBOARD: Dashboard = {
@@ -445,7 +446,7 @@ function AdminDashboard() {
               <StatCard label="Entries today" value={data.hasData ? estimate.entriesToday : null} note="People counted entering through the door today" />
               <StatCard label="Entries, last 15 min" value={data.hasData ? estimate.entriesLast15 : null} note="People counted entering in the last 15 minutes" />
               <StatCard label="Staff now" value={`${estimate.staff.serving} / ${estimate.staff.payment}`}
-                note={`Staff serving at each station from today's shift plan: ${stationOrder}`} />
+                note={`People now at ${stationOrder}, from today's ${estimate.staffSource === "auto" ? "automatic" : estimate.staffSource === "manual" ? "saved" : "usual"} plan`} />
             </div>
             <LongWaitAlert estimate={estimate} />
             <EstimateNotes estimate={estimate} />
@@ -473,7 +474,7 @@ function AdminDashboard() {
 
         {view === "model" && profile && <ModelView data={data} check={check} />}
 
-        {view === "shifts" && profile && <ShiftPlanEditor profile={profile} />}
+        {view === "shifts" && config && <ShiftPlanEditor config={config} onConfigChange={setConfig} />}
 
         {view === "settings" && config && (
           <SettingsView config={config} onConfigChange={setConfig} demoEnabled={demoEnabled} onDemoChange={changeDemo} />

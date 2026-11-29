@@ -50,6 +50,10 @@ On 300 held-out simulated days the gradient boosting model has a mean absolute e
 
 The simulation covered daily volumes of 400 to 500, two staff at most per station, and extra staff only between 12:00 and 13:00. The API reports a range note when entries in the last 15 or 30 minutes, entries since 11:30, or the fluid estimate are above the 99th percentile simulated for that half-hour, or when a staffing level was never simulated then. The estimate is still returned and shown with the note. Group arrivals, people who enter without queueing, other menus, breaks, and three or more staff at a station were never simulated.
 
+## Automatic shift plan
+
+`services/backend/staffing.py` uses the same model to suggest staffing. For each half-hour it tries the usual staff first, then more people at the serving counter and the register, and keeps the fewest that hold the 90th percentile of the estimated wait for that half-hour's customers under the long wait alert, given the staffing already chosen for earlier half-hours. Arrivals are eight random days drawn from the expected customers (learned from door entries of the same weekday, else the profile) and their spread over the day. In the virtual circuit with random arrivals, the plans for a 500-customer Monday (counter 4 from 12:00 to 13:00, register 2 from 12:00 to 12:30) and a 450-customer Thursday (the IE's S4) kept at most 2.2% of customers in any half-hour over a 10-minute alert. Plans built on evenly spaced arrivals instead left 37% of Monday's 12:30 customers over it.
+
 ## Pace calibration
 
 QueueBrew adds one step the hand-off does not have. Before the model runs, the mean service times are divided by today's pace factor, fitted to the Payment done presses (`services/backend/pace.py`). The pay ratio that separates a slow line from missed presses and non-queuers comes from earlier service days. The method, its limits, and its simulated results are in the README under "Pace calibration from Payment done presses". The trained model file is unchanged; only its service-time input moves with the observed pace.

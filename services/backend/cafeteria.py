@@ -88,6 +88,8 @@ class Profile(BaseModel):
     # The serving counter (soup and rice, then the main dish and sides) and the register.
     stations: list[Station] = Field(min_length=2, max_length=2)
     waitAlertMinutes: float = Field(gt=0, le=180)
+    # Suggest each day's shift plan from the expected customers (staffing.py).
+    autoStaffing: bool = True
     sensorMissRate: float = Field(ge=0, le=0.5)
     sensorDoubleCountRate: float = Field(ge=0, le=0.5)
 

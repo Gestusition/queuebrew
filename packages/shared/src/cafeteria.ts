@@ -22,6 +22,7 @@ export type CafeteriaProfile = {
   dailyCustomers: Record<Weekday, number>;
   stations: Station[];
   waitAlertMinutes: number;
+  autoStaffing: boolean;
   sensorMissRate: number;
   sensorDoubleCountRate: number;
 };

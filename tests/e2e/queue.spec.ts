@@ -13,6 +13,7 @@ const coveredRoutes = [
   "GET /api/admin/model",
   "GET /api/admin/shift-plan",
   "POST /api/admin/shift-plan",
+  "POST /api/admin/shift-plan/auto",
   "GET /api/admin/users",
   "POST /api/admin/users",
   "GET /api/auth/session",
@@ -113,9 +114,11 @@ test.describe.serial("live cafeteria journey", () => {
       expect(initial).toMatchObject({ hasData: false, lastEntryAt: null, heatmap: [] });
       expect(initial.estimate, "no earlier day with payments: the plain model").toMatchObject({ method: "model", paceFactor: null, payRatio: null, paidToday: 0 });
       expect(initial.estimate).toMatchObject({
-        entriesToday: 0, entriesLast15: 0, staff: { serving: 2, payment: 1 }, waitAlertMinutes: 10, longWait: false,
+        entriesToday: 0, entriesLast15: 0, staffSource: "auto", waitAlertMinutes: 10, longWait: false,
       });
       expect(["ready", "closed"]).toContain(initial.estimate.status);
+      expect(initial.estimate.staff.serving, "today has an automatic plan; never below the usual staff").toBeGreaterThanOrEqual(2);
+      expect(initial.estimate.staff.payment).toBeGreaterThanOrEqual(1);
       expect((await student.get("/api/admin/model")).status()).toBe(403);
       expect((await student.get("/api/admin/shift-plan")).status()).toBe(403);
       expect((await student.get("/api/payments/today")).status()).toBe(403);
@@ -151,7 +154,7 @@ test.describe.serial("live cafeteria journey", () => {
 
       // Shift plans: the usual staff until a plan is saved for the date.
       expect(await (await admin.get("/api/admin/shift-plan?date=2026-01-05")).json()).toMatchObject({
-        date: "2026-01-05", mode: "live", saved: false, rows: [], previous: null, maxStaff: 6,
+        date: "2026-01-05", mode: "live", source: "usual", saved: false, rows: [], previous: null, maxStaff: 6, autoStaffing: true,
       });
       const overlap = await admin.post("/api/admin/shift-plan", { data: { date: "2026-01-05", rows: [
         { station: "serving", start: "12:00", end: "13:00", staff: 2 },
@@ -376,10 +379,34 @@ test.describe.serial("live cafeteria journey", () => {
       await expect(page.getByText("new-staff@queuebrew.test is now staff.")).toBeVisible();
       await expect(page.getByLabel("Role for new-staff@queuebrew.test")).toHaveValue("staff");
 
-      // The shift plan for today starts with the usual staff of the profile.
+      // Today starts with the automatic plan: the staff each half-hour needs.
       await page.getByRole("button", { name: "Shifts" }).click();
-      await expect(page.getByRole("heading", { name: "Shift plan", exact: true, level: 2 })).toBeVisible();
-      await expect(page.getByText("Estimates use the usual staff of every station.", { exact: false })).toBeVisible();
+      const automatic = page.getByRole("switch", { name: "Plan the staff automatically" });
+      await expect(automatic).toHaveAttribute("aria-checked", "true");
+      await expect(page.getByText("Automatic plan for", { exact: false })).toBeVisible();
+      const automaticToday = await (await context.request.get(`${surfaces.admin}/api/admin/shift-plan`)).json();
+      // A Monday's suggestion is shown per half-hour; a day without expected customers only says so.
+      const serviceDate = page.getByLabel("Service date");
+      await serviceDate.fill("2026-01-05");
+      await expect(page.getByRole("cell", { name: "12:00 to 12:30" })).toBeVisible();
+      await serviceDate.fill("2026-01-04");
+      await expect(page.getByText("No customers expected on Sunday, Jan 4", { exact: false })).toBeVisible();
+      await serviceDate.fill(automaticToday.today);
+      await expect(page.getByText("This is today.", { exact: false })).toBeVisible();
+      expect(automaticToday).toMatchObject({ source: "auto", autoStaffing: true });
+      expect(automaticToday.rows).toEqual(automaticToday.suggestion.rows);
+      expect(automaticToday.suggestion.slots.map((slot: { start: string }) => slot.start)).toEqual(
+        ["11:30", "12:00", "12:30", "13:00", "13:30", "14:00", "14:30"],
+      );
+      // A Monday with the profile's 500 customers needs more than the usual three people at the peak.
+      const monday = (await (await context.request.get(`${surfaces.admin}/api/admin/shift-plan?date=2026-01-05`)).json()).suggestion;
+      expect(monday.expectedCustomers).toBe(500);
+      expect(monday.slots[1].serving + monday.slots[1].payment).toBeGreaterThan(3);
+      expect(monday.slots[1].soup + monday.slots[1].main, "the counter's people are split between its two steps").toBe(monday.slots[1].serving);
+
+      // A plan saved by hand replaces it for the day, until the automatic plan is chosen again.
+      const removeButtons = page.getByRole("button", { name: /^Remove shift/ });
+      while (await removeButtons.count()) await removeButtons.first().click();
       await page.getByRole("button", { name: "Add shift" }).click();
       await page.getByRole("combobox", { name: "Station" }).selectOption("serving");
       await page.getByLabel("From").fill("11:30");
@@ -387,17 +414,25 @@ test.describe.serial("live cafeteria journey", () => {
       await page.getByLabel("Staff", { exact: true }).fill("3");
       await page.getByRole("button", { name: "Save shift plan" }).click();
       await expect(page.getByRole("status")).toContainText("Shift plan saved for");
-      await expect(page.getByText(`Saved by ${ADMIN}`, { exact: false })).toBeVisible();
+      await expect(page.getByText(`Plan saved by hand by ${ADMIN}`, { exact: false })).toBeVisible();
       const today = await (await context.request.get(`${surfaces.admin}/api/admin/shift-plan`)).json();
-      expect(today).toMatchObject({ saved: true, rows: [{ station: "serving", start: "11:30", end: "13:00", staff: 3 }] });
+      expect(today).toMatchObject({ source: "manual", saved: true, rows: [{ station: "serving", start: "11:30", end: "13:00", staff: 3 }] });
       expect(today.date).toBe(today.today);
       await page.getByLabel("To", { exact: true }).fill("11:00");
       await page.getByRole("button", { name: "Save shift plan" }).click();
       await expect(page.getByRole("status")).toContainText("Shift end must be after its start");
-      await page.getByRole("button", { name: "Remove shift 1" }).click();
-      await page.getByRole("button", { name: "Save shift plan" }).click();
-      await expect(page.getByRole("status")).toContainText("Shift plan saved for");
-      await expect(page.getByText("No changes: the usual staff serve all day.")).toBeVisible();
+      await page.getByRole("button", { name: "Use automatic plan" }).click();
+      await expect(page.getByRole("status")).toContainText("Automatic plan in use");
+      expect((await (await context.request.get(`${surfaces.admin}/api/admin/shift-plan`)).json()).source).toBe("auto");
+
+      // Turned off, today falls back to the usual staff; turned on, the automatic plan returns.
+      await automatic.click();
+      await expect(automatic).toHaveAttribute("aria-checked", "false");
+      await expect(page.getByText("Estimates use the usual staff of every station.", { exact: false })).toBeVisible();
+      expect((await (await context.request.get(`${surfaces.admin}/api/config`)).json()).profile.autoStaffing).toBe(false);
+      await automatic.click();
+      await expect(automatic).toHaveAttribute("aria-checked", "true");
+      await expect(page.getByText("Automatic plan for", { exact: false })).toBeVisible();
     } finally {
       await context.close();
     }
@@ -421,7 +456,8 @@ test.describe.serial("live cafeteria journey", () => {
 
       // The virtual circuit reads the clock and the day's plan with the sensor token, then posts tagged entries.
       const clock = await (await request.get(`${apiURL}/api/simulation/clock`, { headers: SENSOR })).json();
-      expect(clock).toMatchObject({ enabled: true, paused: false, shiftPlan: [] });
+      expect(clock).toMatchObject({ enabled: true, paused: false });
+      expect(Array.isArray(clock.shiftPlan), "the simulated day's automatic plan").toBe(true);
       const simulated = await request.post(`${apiURL}/api/simulation/observations`, {
         data: { eventId: crypto.randomUUID(), entries: [{ recordedAt: clock.clock, arrivals: 7 }] },
         headers: SENSOR,

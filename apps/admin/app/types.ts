@@ -17,6 +17,7 @@ export type Estimate = {
   payRatio: number | null;
   paceNote: string | null;
   staff: Record<StationId, number>;
+  staffSource: "manual" | "auto" | "usual";
   outOfRange: string[];
 };
 export type Dashboard = {
@@ -49,14 +50,35 @@ export type ModelCheck = {
   modelError: string | null;
 };
 export type ShiftRow = { station: StationId; start: string; end: string; staff: number };
+export type SuggestedSlot = {
+  start: string;
+  end: string;
+  serving: number;
+  payment: number;
+  soup: number | null;
+  main: number | null;
+  expectedEntries: number;
+  p90WaitMinutes: number;
+  meetsTarget: boolean;
+};
 export type ShiftPlan = {
   date: string;
   today: string;
   mode: "live" | "simulation";
+  source: "manual" | "auto" | "usual";
   saved: boolean;
   rows: ShiftRow[];
   updatedAt: string | null;
   updatedBy: string | null;
   previous: { date: string; rows: ShiftRow[] } | null;
   maxStaff: number;
+  autoStaffing: boolean;
+  suggestion: {
+    rows: ShiftRow[];
+    slots: SuggestedSlot[];
+    targetMinutes: number;
+    expectedCustomers: number;
+    customersFrom: number;
+    sharesFrom: number;
+  };
 };

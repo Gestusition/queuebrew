@@ -21,7 +21,8 @@ from cafeteria import get_profile
 from config import HISTORY_DAYS
 from database import connection
 from payments import matched_waits
-from shifts import day_start, rows_for, staff_now
+from shifts import day_start, staff_now
+from staffing import resolved_plan
 from wait_model import CLOSE_MINUTE, OPEN_MINUTE, ModelLoadError
 
 CLOSED_MESSAGE = "Estimates cover 11:30 to 15:00, the service hours the model was trained on."
@@ -118,7 +119,7 @@ def current_estimate(now: datetime | None = None) -> dict:
     with connection() as db:
         entries = entry_times(db, datamode.SOURCES[mode], day_start(now), now)
         paid = paid_times(db, mode, day_start(now), now)
-        rows = rows_for(db, mode, today)
+    rows, plan_source = resolved_plan(mode, today)
     minutes = [local_minutes(moment, zone) for moment in entries]
     paid_minutes = [local_minutes(moment, zone) for moment in paid]
     now_minute = local_minutes(now, zone)
@@ -139,6 +140,7 @@ def current_estimate(now: datetime | None = None) -> dict:
         "payRatio": None,
         "paceNote": None,
         "staff": staff_now(rows, profile.usual_staff(), now_minute),
+        "staffSource": plan_source,
         "outOfRange": [],
     }
     if not OPEN_MINUTE <= now_minute < CLOSE_MINUTE:
@@ -225,10 +227,11 @@ def field_check() -> dict:
     totals = daily_totals(mode, zone, today)
     with connection() as db:
         since = clock.iso(now - timedelta(days=HISTORY_DAYS))
-        days = [
-            (day, entries, matches, paid, rows_for(db, mode, day))
-            for day, entries, matches, paid in matched_waits(db, mode, zone, since)
-        ]
+        matched = matched_waits(db, mode, zone, since)
+    days = [
+        (day, entries, matches, paid, resolved_plan(mode, day, generate=False)[0])
+        for day, entries, matches, paid in matched
+    ]
     rows_out: list[tuple[float, float, float, float]] = []
     model_error = None
     for day, entries, matches, paid, rows in days:

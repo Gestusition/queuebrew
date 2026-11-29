@@ -18,7 +18,7 @@ from cafeteria import WEEKDAYS, get_profile, minutes_of
 from database import connection, utc_now
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from shifts import rows_for
+from staffing import resolved_plan
 
 router = APIRouter()
 MIN_SPEED = 0.25
@@ -218,6 +218,5 @@ def circuit_clock():
         payload = status_payload(state)
     # The circuit staffs its stations from the simulated day's shift plan.
     day = datetime.fromisoformat(payload["localClock"]).date()
-    with connection() as db:
-        payload["shiftPlan"] = rows_for(db, "simulation", day)
+    payload["shiftPlan"] = resolved_plan("simulation", day)[0]
     return payload

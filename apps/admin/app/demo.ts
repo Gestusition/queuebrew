@@ -65,6 +65,7 @@ export function demoDashboard(profile: CafeteriaProfile): Dashboard {
       payRatio: 0.96,
       paceNote: null,
       staff: { serving: 3, payment: 1 },
+      staffSource: "auto",
       outOfRange: [],
     },
     heatmap,

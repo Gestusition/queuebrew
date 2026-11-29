@@ -2,13 +2,13 @@
 
 ![CI](../../actions/workflows/ci.yml/badge.svg)
 
-QueueBrew counts people entering the cafeteria, estimates how long someone entering now will queue from the door entries and the day's shift plan, and checks that estimate against waits measured from register payments.
+QueueBrew counts people entering the cafeteria and estimates how long someone entering now will queue, from the door entries, the day's shift plan, and the pace of the line shown by register payments. It alerts staff in the apps when the wait gets long and checks the estimate against waits measured at the register.
 
 It runs as two web apps that share one FastAPI service:
 
 | App | Port | Who | What |
 | --- | --- | --- | --- |
-| Staff | 3000 | Staff | Press **Payment done** at the register for each customer or group (with party size), undo a mistaken press, see the estimated wait and today's count |
+| Staff | 3000 | Staff | Press **Payment done** at the register for each customer or group (with party size), undo a mistaken press, see the estimated wait, today's count, and the long wait alert |
 | Admin | 3001 | Admins | Everything: dashboard, entry patterns, model health, the daily shift plan, the staff console, cafeteria profile, roles, demo and simulation controls |
 
 Every app requires a Google sign-in. Hardware is needed for live door entries, but payment recording, browser demo mode, and simulation mode work without a connected counter.
@@ -23,6 +23,7 @@ Every app requires a Google sign-in. Hardware is needed for live door entries, b
 - [Simulation mode](#simulation-mode)
 - [Configuration](#configuration)
 - [Register payments](#register-payments)
+- [Shift plan](#shift-plan)
 - [Production run](#production-run)
 - [Live data flow](#live-data-flow)
 - [API reference](#api-reference)
@@ -117,11 +118,11 @@ Saved values apply to the next estimate at once. Operational limits that are not
 
 Turn on **Admin → Settings → Enable simulation mode** (under the demo switch). `bun run dev` already runs the virtual circuit next to the USB bridge; it idles until simulation mode is on.
 
-Simulation mode runs the whole stack as if a counter were attached. The virtual circuit stands in for the USB card: customers enter by a time-varying Poisson process shaped by the profile and pass soup and rice, main dish, and payment in order, with gamma-distributed service times that match the profile's mean and standard deviation. Each station has the staff of the simulated day's shift plan (one without a row), and a staff member who goes off shift finishes the current customer. The door sensor reports each entry with the profile's miss and double count rates; exits are not simulated because the wait model does not use them. Entries go in one batch per poll, each with its own simulated time, through the bridge's normal delivery path with event ids and retries.
+Simulation mode runs the whole stack as if a counter were attached. The virtual circuit stands in for the USB card: customers enter by a time-varying Poisson process shaped by the profile and pass soup and rice, main dish, and payment in order, with gamma-distributed service times that match the profile's mean and standard deviation. Each station has its usual staff from the profile, changed by the simulated day's shift plan, and a staff member who goes off shift finishes the current customer. The door sensor reports each entry with the profile's miss and double count rates; exits are not simulated because the wait model does not use them. Entries go in one batch per poll, each with its own simulated time, through the bridge's normal delivery path with event ids and retries.
 
 The API owns the simulated clock. **Admin → Dashboard** and **Settings → Simulation** show the simulated time and a speed slider from 0.25x through real time (1x) to 300x, plus pause, restart day, and next service day. After closing time the clock jumps to the next day with expected customers; anyone still in line leaves without paying at the jump.
 
-The switch applies to every app and user. Both modes share the SQLite file: simulated entries are stored with source `simulation`, payments and shift plans with mode `simulation`, and every dashboard, estimate, and model check reads only the active mode, so simulated records never mix with live history. A real counter that stays connected keeps recording live data with wall time. Demo mode is separate: it stays in the browser and works in either mode. The virtual circuit also records a payment whenever a customer leaves the register, so the model check in simulation mode compares the estimates with the circuit's own waits.
+The switch applies to every app and user. Both modes share the SQLite file: simulated entries are stored with source `simulation`, payments and shift plans with mode `simulation`, and every dashboard, estimate, and model check reads only the active mode, so simulated records never mix with live history. A real counter that stays connected keeps recording live data with wall time. Demo mode is separate: it stays in the browser and works in either mode. The virtual circuit also records a payment whenever a customer leaves the register, so in simulation mode the pace calibration works from the second simulated day with payments, and the model check compares the estimates with the circuit's own waits.
 
 `bun run sensor:simulate` runs only the virtual circuit against an API that is already in simulation mode.
 
@@ -172,9 +173,9 @@ The production project builds the two apps and stores data in `data-production/`
 1. Two HC-SR04 sensors at the cafeteria door detect the direction of each passage. The Arduino Nano sketch sends debounced entry and exit events over USB serial.
 2. The bridge adds an event id and posts each event with the sensor token to `POST /api/observations`. FastAPI validates, deduplicates, and stores it with wall time. In simulation mode the virtual circuit replaces the serial port and posts entries to `POST /api/simulation/observations`.
 3. An admin saves the day's shift plan in **Admin → Shifts**.
-4. Each dashboard and staff console request estimates the queueing time for someone entering now from today's entries and the plan ([Wait model](#wait-model)). Exits are stored but not used.
-5. Staff press **Payment done** at the register; in simulation mode the virtual circuit posts payments to `POST /api/simulation/payments`. Payments matched first in, first out to the day's entries give measured waits, which **Admin → Model** compares with the estimates.
-6. With enough presses, today's pace of the line is fitted to the payments and scales the service times ([Pace calibration](#pace-calibration-from-payment-done-presses)).
+4. Staff press **Payment done** at the register; in simulation mode the virtual circuit posts payments to `POST /api/simulation/payments`.
+5. Each dashboard and staff console request estimates the queueing time for someone entering now from today's entries and the plan ([Wait model](#wait-model)). With enough presses, today's pace of the line is fitted to the payments first and scales the service times ([Pace calibration](#pace-calibration-from-payment-done-presses)). Exits are stored but not used.
+6. Payments matched first in, first out to the day's entries give measured waits, which **Admin → Model** compares with the estimates, with and without pace.
 7. While the estimate is at or above the profile's long wait alert, the staff console and the admin dashboard show a long wait alert on their next refresh. It needs no setup and works in live and simulation mode.
 
 ## API reference
@@ -190,7 +191,7 @@ Open [Swagger UI](http://localhost:8080/docs) on the local API for schemas. Brow
 | `POST /api/auth/device/start`, `POST /api/auth/device/poll` | Google device sign-in | Public |
 | `POST /api/auth/dev-login` | Email sign-in for automated tests | Only with `AUTH_DEV_LOGIN` |
 | `POST /api/auth/logout` | End the session | Public |
-| `GET /api/dashboard` | Today's entry counts, the wait estimate, and hourly entries | Signed in |
+| `GET /api/dashboard` | Today's entry counts, the wait estimate with its method, pace, and long wait flag, and hourly entries | Signed in |
 | `POST /api/payments`, `POST /api/payments/undo`, `GET /api/payments/today` | Record a register payment (with party size), undo your latest within two minutes, today's register summary with the estimated wait | Staff |
 | `GET /api/simulation` | Simulated clock and circuit status | Staff |
 | `POST /api/simulation` | Speed, pause, restart day, next service day | Admin |
@@ -199,7 +200,7 @@ Open [Swagger UI](http://localhost:8080/docs) on the local API for schemas. Brow
 | `POST /api/simulation/observations`, `POST /api/simulation/payments` | Entries (with simulated `recordedAt`) and register payments from the virtual circuit | Sensor token, simulation mode |
 | `POST /api/admin/config` | Save the cafeteria profile | Admin |
 | `GET /api/admin/shift-plan?date=`, `POST /api/admin/shift-plan` | Read or save the shift plan of a service date | Admin |
-| `GET /api/admin/model` | Estimates against waits measured at the register, per half-hour | Admin |
+| `GET /api/admin/model` | Estimates with and without pace against waits measured at the register, per half-hour, and the pay ratio | Admin |
 | `GET /api/admin/users`, `POST /api/admin/users` | List people and set roles | Admin |
 
 `/api/` errors are plain text: `400` invalid input, `401` sign-in or sensor token required, `403` role too low, `409` conflicting transition or mode, `503` missing configuration.
@@ -215,11 +216,11 @@ The model was trained on simulated days only. On held-out simulated days its mea
 
 ### Pace calibration from Payment done presses
 
-The largest error source is how fast the staff actually work: the service times were measured on one day, and a line that runs 25% slower than that makes the plain model's estimate about 13 minutes off on average in the simulation. Payment done presses show the real pace. Every two minutes the API fits today's cumulative payments against the fluid queue run at pace factors from 0.5 to 1.8 (1.2 means 20% faster than measured), weighting the last 40 minutes most, and the best factor scales the service times before the model runs. Factors within 6% of 1 are treated as 1.
+The largest error source is how fast the staff actually work: the service times were measured on one day, and a line that runs 25% slower than that makes the plain model's estimate about 13 minutes off on average in the simulation. Payment done presses show the real pace. The API fits today's cumulative payments against the fluid queue run at pace factors from 0.5 to 1.8 (1.2 means 20% faster than measured), weighting the last 40 minutes most, and the best factor scales the service times before the model runs. It refits when new entries or payments arrive and at least every two minutes. Factors within 6% of 1 are treated as 1. The trained model file itself does not change.
 
 Not every entrant becomes a payment: presses are missed and some people enter without queueing. While the line is busy that looks the same as a slow line, so the share of entrants who end up paying (the pay ratio) is taken from earlier service days instead, where the line has emptied by closing time: the median of paid people divided by door entries over the last 10 days with at least 50 entries and 20 paid people. With that ratio, missed presses do not bias the pace, and people who enter without queueing are handled too, because running the line faster on all entries gives the same waits as removing the non-queuers.
 
-Calibration starts once an earlier service day has at least 20 paid people, and applies while today has at least 20 paid people and the last press is under 10 minutes old; otherwise the plain model runs and the dashboard says why. On 24 simulated days per case with true waits from the virtual circuit, the mean absolute error was:
+Calibration starts once an earlier service day has at least 20 paid people, and applies while today has at least 20 paid people and the last press is under 10 minutes old; otherwise the plain model runs and **Admin → Model** says why. The first real day therefore runs without it, so press Payment done for every customer from the first day on. On 24 simulated days per case with true waits from the virtual circuit, the mean absolute error was:
 
 | Case | Model only | With pace |
 | --- | --- | --- |
@@ -231,7 +232,7 @@ Calibration starts once an earlier service day has at least 20 paid people, and 
 
 Counting the line as entries minus payments was also tried and rejected: with 5% of presses missed its error rose from 0.55 to 3.4 minutes, because the count drifts all day.
 
-**Admin → Model** shows today's pace and pay ratio and checks both estimates against the register. Payments are matched first in, first out to the door entries of the same local day, so each paying person gives the time from their entry to the payment; waits over 180 minutes are dropped, and once the register has been idle for 3 minutes, entries from before the previous payment that are still unpaid are skipped. The measured wait minus the profile's total mean service time is compared with the estimate that person would have got at the door, with and without pace, overall and per half-hour, for the last `HISTORY_DAYS` days. Missed presses and people who do not queue distort these measured waits too, so stopwatch pairs (door entry, payment exit) remain the reference. Model inputs, sources, and the validation plan are in [docs/wait-model.md](docs/wait-model.md).
+**Admin → Model** shows today's pace and pay ratio and checks both estimates against the register. Payments are matched first in, first out to the door entries of the same local day, so each paying person gives the time from their entry to the payment; waits over 180 minutes are dropped, and once the register has been idle for 3 minutes, entries from before the previous payment that are still unpaid are skipped. The measured wait minus the profile's total mean service time is compared with the estimate that person would have got at the door, with and without pace (refitted every 15 minutes of each day there), overall and per half-hour, for the last `HISTORY_DAYS` days. Closed days are computed once and cached; the API warms that cache when it starts. Missed presses and people who do not queue distort these measured waits too, so stopwatch pairs (door entry, payment exit) remain the reference. Model inputs, sources, and the validation plan are in [docs/wait-model.md](docs/wait-model.md).
 
 ## Sensor setup
 
@@ -282,22 +283,23 @@ When changing backend routes, update `coveredRoutes` in `tests/e2e/queue.spec.ts
 | Simulation shows "Virtual circuit not connected" | Keep `bun run dev` running, or run `bun run sensor:simulate` if the API runs elsewhere. |
 | No estimate is shown | Estimates cover 11:30 to 15:00. Outside that window, or without `wait_model.joblib`, the dashboard says why. |
 | The model check has no rows | It needs door entries and Payment done presses on the same day between 11:30 and 15:00 (or simulation mode). |
+| **Line pace today** says Not yet | Calibration needs an earlier service day with at least 20 paid people, and 20 presses today with the last one under 10 minutes old. **Admin → Model** names the missing part. |
 
 Inspect containers with `docker compose -f compose.yaml -f compose.dev.yaml logs --tail 100 api staff admin`.
 
 ## Validation still required
 
-Google sign-in with real accounts, physical sensor calibration, and staff payment presses at the real register must be verified with the actual credentials and hardware. The wait estimate has not been compared with real waits yet: the plan in [docs/wait-model.md](docs/wait-model.md) uses stopwatch pairs on several service days, and checks on site whether everyone who enters joins the line.
+Google sign-in with real accounts, physical sensor calibration, and staff payment presses at the real register must be verified with the actual credentials and hardware. The wait estimate and its pace calibration have not been compared with real waits yet; their accuracy figures come from simulated days. The plan in [docs/wait-model.md](docs/wait-model.md) uses stopwatch pairs on several service days, checks on site whether everyone who enters joins the line, and watches whether staff press Payment done for every customer.
 
 ## Layout
 
 ```text
 apps/staff/        Staff console (port 3000)
-apps/admin/        Admin dashboard, settings, and simulation controls (port 3001)
+apps/admin/        Admin dashboard, model health, shift plan, settings, and simulation controls (port 3001)
 apps/Dockerfile    Shared image for the two apps
 packages/shared/   Staff console, sign-in, header, API helpers, profile types
-services/backend/  FastAPI API, SQLite migrations, auth, simulation clock, shift plans, wait model
+services/backend/  FastAPI API, SQLite migrations, auth, simulation clock, shift plans, wait model, pace calibration
 hardware/          Arduino firmware, serial bridge, and virtual circuit
 tests/e2e/         Playwright suite
-docs/              Wait model inputs, sources, and validation plan
+docs/              Wait model inputs, sources, pace calibration, and validation plan
 ```

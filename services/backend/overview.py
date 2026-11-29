@@ -74,9 +74,6 @@ def plan_overview(
                 # Staff the automatic plan suggests, and the staff of the plan in force.
                 "suggestedServing": slot["serving"],
                 "suggestedPayment": slot["payment"],
-                # How the suggested counter staff split between soup and side dish, and main dish.
-                "soup": slot["soup"],
-                "main": slot["main"],
                 "serving": planned["serving"],
                 "payment": planned["payment"],
                 "expectedEntries": slot["expectedEntries"],

@@ -9,8 +9,6 @@ export type PlanSlot = {
   end: string;
   suggestedServing: number;
   suggestedPayment: number;
-  soup: number | null;
-  main: number | null;
   serving: number;
   payment: number;
   expectedEntries: number;
@@ -47,6 +45,41 @@ function names(profile: CafeteriaProfile | null) {
   const name = (id: StationId, fallback: string) => profile?.stations.find((station) => station.id === id)?.name ?? fallback;
   return { serving: name("serving", "Serving counter"), payment: name("payment", "Payment") };
 }
+
+/** People on each serving counter job: soup and side dish (one person serves both) and the main
+ * dish. Mirrors `wait_model.split_serving`: each extra person goes to the slower job. One person
+ * alone serves every item, so `main` is null. */
+export function splitCounts(serving: number, profile: CafeteriaProfile | null): { soup: number; main: number | null } {
+  if (serving <= 1) return { soup: 1, main: null };
+  const seconds = Object.fromEntries((profile?.stations.find((station) => station.id === "serving")?.tasks ?? []).map((task) => [task.id, task.seconds]));
+  const soupSeconds = (seconds.soup ?? 6.1) + (seconds.side ?? 8.72);
+  const mainSeconds = seconds.main ?? 19.26;
+  let soup = 1;
+  let main = 1;
+  for (let extra = 2; extra < serving; extra += 1) {
+    if (soup / soupSeconds <= main / mainSeconds) soup += 1;
+    else main += 1;
+  }
+  return { soup, main };
+}
+
+export function counterSplit(serving: number, profile: CafeteriaProfile | null): string {
+  const split = splitCounts(serving, profile);
+  return split.main === null ? "1 person serves every item" : `${split.soup} on soup and side dish, ${split.main} on main dish`;
+}
+
+function SplitCells({ serving, payment, profile }: { serving: number; payment: number; profile: CafeteriaProfile | null }) {
+  const split = splitCounts(serving, profile);
+  return (
+    <>
+      <td>{split.soup}</td>
+      <td>{split.main ?? "Same person"}</td>
+      <td>{payment}</td>
+    </>
+  );
+}
+
+const JOB_HEADERS = ["Soup and side dish", "Main dish"];
 
 function changeText(from: number, to: number, station: string): string | null {
   if (from === to) return null;
@@ -143,32 +176,36 @@ export function ActionList({ actions, profile, empty }: { actions: Action[]; pro
 
 export function StaffingLine({ plan, profile }: { plan: TodayPlan; profile: CafeteriaProfile | null }) {
   const station = names(profile);
+  const rows: [string, number, number][] = [["Now", plan.now.serving, plan.now.payment]];
+  if (plan.needed) rows.push(["Needed, next 30 min", plan.needed.serving, plan.needed.payment]);
+  if (plan.next) rows.push([`From ${plan.next.at}`, plan.next.serving, plan.next.payment]);
   return (
-    <p className={styles.staffing}>
-      <span>Now: <strong>{station.serving} {plan.now.serving}</strong>, <strong>{station.payment} {plan.now.payment}</strong></span>
-      {plan.next && <span>Next at {plan.next.at}: {station.serving} {plan.next.serving}, {station.payment} {plan.next.payment}</span>}
-    </p>
+    <div className={styles.tableScroll} role="region" aria-label="Staff per job" tabIndex={0}>
+      <table className={styles.table + " " + styles.jobs}>
+        <thead><tr><th>People</th>{JOB_HEADERS.map((job) => <th key={job}>{job}</th>)}<th>{station.payment}</th></tr></thead>
+        <tbody>{rows.map(([label, serving, payment]) => (
+          <tr key={label}><td>{label}</td><SplitCells serving={serving} payment={payment} profile={profile} /></tr>
+        ))}</tbody>
+      </table>
+    </div>
   );
 }
 
 export function PlanTable({ plan, profile }: { plan: TodayPlan; profile: CafeteriaProfile | null }) {
   const station = names(profile);
   return (
-    <div className={styles.tableScroll}>
+    <div className={styles.tableScroll} role="region" aria-label="Staff per half-hour" tabIndex={0}>
       <table className={styles.table}>
         <thead>
           <tr>
-            <th>Time</th><th>{station.serving} needed</th><th>{station.payment} needed</th><th>Plan in force</th><th>Expected entries</th>
+            <th>Time</th>{JOB_HEADERS.map((job) => <th key={job}>{job}</th>)}<th>{station.payment}</th><th>Plan in force</th><th>Expected entries</th>
             {plan.isToday && <th>Entries so far</th>}<th>Wait, 90% under</th>
           </tr>
         </thead>
         <tbody>{plan.slots.map((slot) => (
           <tr key={slot.start} data-current={slot.current} aria-current={slot.current ? "time" : undefined}>
             <td>{slot.start} to {slot.end}{slot.current ? " (now)" : ""}</td>
-            <td>{slot.suggestedServing}{slot.soup !== null && slot.main !== null
-              ? ` (${slot.soup} soup and side, ${slot.main} main)`
-              : slot.suggestedServing === 1 ? " (serves all items)" : ""}</td>
-            <td>{slot.suggestedPayment}</td>
+            <SplitCells serving={slot.suggestedServing} payment={slot.suggestedPayment} profile={profile} />
             <td>{slot.serving === slot.suggestedServing && slot.payment === slot.suggestedPayment ? "Same" : `${slot.serving} / ${slot.payment}`}</td>
             <td>{slot.expectedEntries}</td>
             {plan.isToday && <td>{slot.entries ?? "Not yet"}</td>}

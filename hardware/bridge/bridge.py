@@ -166,7 +166,7 @@ def fetch_json(path: str) -> dict:
 
 def run_simulation(stop: Event | None = None, poll_seconds: float = 0.5) -> None:
     """Drive the virtual circuit from the API's simulated clock and post its entries and payments."""
-    from virtual_circuit import VirtualCircuit  # noqa: PLC0415
+    from virtual_circuit import ProfileError, VirtualCircuit  # noqa: PLC0415
 
     stop = stop or Event()
     circuit = None
@@ -191,6 +191,11 @@ def run_simulation(stop: Event | None = None, poll_seconds: float = 0.5) -> None
                 else:
                     circuit.apply_profile(profile)
             status = fetch_json("/api/simulation/clock")
+        except ProfileError as error:
+            # During `bun run dev` an API from the previous run can answer until Compose replaces it.
+            announce(f"Waiting for the API to finish starting: {error}.")
+            stop.wait(2)
+            continue
         except urllib.error.HTTPError as error:
             if error.code == 409:
                 announce("Virtual circuit idle: simulation mode is off. Turn it on in Admin settings.")

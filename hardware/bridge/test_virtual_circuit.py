@@ -6,7 +6,7 @@ from threading import Event
 from unittest.mock import patch
 
 import bridge
-from virtual_circuit import VirtualCircuit
+from virtual_circuit import ProfileError, VirtualCircuit
 
 PROFILE = json.loads(
     (Path(__file__).resolve().parents[2] / "services" / "backend" / "cafeteria.default.json").read_text(encoding="utf-8")
@@ -163,6 +163,45 @@ class SimulationBridgeTest(unittest.TestCase):
 
 
 class SimulationStartupTest(unittest.TestCase):
+    def test_an_outdated_profile_is_refused_without_changing_the_circuit(self):
+        circuit = VirtualCircuit(quiet_sensors(PROFILE), seed=1)
+        outdated = {**PROFILE, "stations": [
+            {key: value for key, value in station.items() if key not in ("serviceSdSeconds", "staff")}
+            for station in PROFILE["stations"]
+        ]}
+        with self.assertRaises(ProfileError):
+            circuit.apply_profile(outdated)
+        self.assertEqual([station.service_sd_seconds for station in circuit.stations], [2.69, 4.0, 6.85])
+        with self.assertRaises(ProfileError):
+            VirtualCircuit({key: value for key, value in PROFILE.items() if key != "dailyCustomers"})
+
+    def test_the_circuit_waits_while_an_older_api_still_answers(self):
+        # `bun run dev` starts the circuit while Compose may still serve the previous API image.
+        clock = MONDAY_OPEN + timedelta(hours=1)
+        stop = Event()
+        posted = []
+        printed = []
+        outdated = {**PROFILE, "stations": [{"id": s["id"], "name": s["name"], "serviceSeconds": s["serviceSeconds"]}
+                                            for s in PROFILE["stations"]]}
+        responses = iter([
+            {"profile": outdated},
+            {"profile": quiet_sensors(PROFILE)},
+            {"clock": MONDAY_OPEN.isoformat(), "epoch": 0, "speed": 60, "localClock": "2026-11-16T11:00", "shiftPlan": []},
+            {"clock": clock.isoformat(), "epoch": 0, "speed": 60, "localClock": "2026-11-16T12:00", "shiftPlan": []},
+        ])
+
+        def fake_fetch(_path):
+            try:
+                return next(responses)
+            except StopIteration:
+                stop.set()
+                return {"clock": clock.isoformat(), "epoch": 0, "speed": 60, "localClock": "", "shiftPlan": []}
+
+        with patch.object(bridge, "fetch_json", side_effect=fake_fetch),                 patch.object(bridge, "post_entries", side_effect=posted.append),                 patch.object(bridge, "post_payments"),                 patch("builtins.print", side_effect=lambda *args, **_: printed.append(" ".join(map(str, args)))),                 patch.object(stop, "wait", return_value=False):
+            bridge.run_simulation(stop, poll_seconds=0)
+        self.assertTrue(any("Waiting for the API to finish starting" in line and "serviceSdSeconds" in line for line in printed))
+        self.assertEqual(len(posted), 1, "the circuit runs once the current profile arrives")
+
     def test_a_dropped_connection_while_the_api_starts_is_retried(self):
         import http.client
 

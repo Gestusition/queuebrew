@@ -28,6 +28,10 @@ def minutes_of(clock: str) -> int:
     return int(hours) * 60 + int(minutes)
 
 
+class ProfileError(ValueError):
+    """The API's cafeteria profile is not in the shape the circuit needs."""
+
+
 @dataclass
 class Station:
     id: str
@@ -52,19 +56,32 @@ class VirtualCircuit:
         self.apply_profile(profile)
 
     def apply_profile(self, profile: dict) -> None:
-        """Update demand and service times; customers already in line keep their place."""
-        self.profile = profile
-        self.zone = ZoneInfo(profile["timezone"])
+        """Update demand and service times; customers already in line keep their place.
+
+        Raises ProfileError, leaving the circuit unchanged, when the profile lacks a field the
+        circuit needs (for example an API from before the current schema is still running).
+        """
+        try:
+            zone = ZoneInfo(profile["timezone"])
+            stations = [
+                Station(item["id"], float(item["serviceSeconds"]), float(item["serviceSdSeconds"]), int(item["staff"]))
+                for item in profile["stations"]
+            ]
+            missing = [
+                key
+                for key in ("dailyCustomers", "arrivalIntervals", "sensorMissRate", "sensorDoubleCountRate")
+                if key not in profile
+            ]
+            if missing:
+                raise KeyError(missing[0])
+        except (KeyError, TypeError, ValueError) as error:
+            raise ProfileError(f"the cafeteria profile has no usable {error}") from error
         old = {station.id: station for station in getattr(self, "stations", [])}
-        self.stations = []
-        for item in profile["stations"]:
-            station = Station(
-                item["id"], float(item["serviceSeconds"]), float(item["serviceSdSeconds"]), int(item["staff"])
-            )
-            if item["id"] in old:
-                previous = old[item["id"]]
+        for station in stations:
+            if station.id in old:
+                previous = old[station.id]
                 station.staff, station.busy, station.queue = previous.staff, previous.busy, previous.queue
-            self.stations.append(station)
+        self.profile, self.zone, self.stations = profile, zone, stations
         if self.clock is not None:
             self.restaff(self.clock)
 

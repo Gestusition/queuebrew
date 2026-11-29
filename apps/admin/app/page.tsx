@@ -1,8 +1,9 @@
 "use client";
 
-import { apiFetch, apiUrl, POLL_INTERVAL_MS } from "@queuebrew/shared/api";
+import { apiFetch, POLL_INTERVAL_MS } from "@queuebrew/shared/api";
 import { AppHeader, type HeaderBadge } from "@queuebrew/shared/AppHeader";
 import { AccountMenu, AuthGate } from "@queuebrew/shared/auth";
+import { ActionList, dayName, PlanTable, StaffingLine } from "@queuebrew/shared/today";
 import { type CafeteriaProfile, hourLabel, profileHours, useAppConfig } from "@queuebrew/shared/cafeteria";
 import {
   Activity,
@@ -10,37 +11,65 @@ import {
   CalendarDays,
   Check,
   ChevronDown,
+  ClipboardList,
   Home,
   Info,
   Radio,
   Settings,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { demoDashboard, demoPlan } from "./demo";
+import { demoDashboard, demoModelCheck } from "./demo";
 import styles from "./page.module.css";
 import { SettingsView } from "./settings";
+import { ShiftPlanEditor } from "./ShiftPlanEditor";
 import { SimulationPanel, useSimulationStatus } from "./SimulationPanel";
-import type { Dashboard, HeatCell, Plan } from "./types";
+import type { Dashboard, Estimate, HeatCell, ModelCheck } from "./types";
 
-type View = "dashboard" | "patterns" | "model" | "settings";
+type View = "dashboard" | "patterns" | "model" | "shifts" | "settings";
 type RangeDays = 7 | 30;
 
 const PERIOD_COLORS = ["#3378f6", "#7f9cd8", "#a8b3ca", "#9e86e8", "#4fb3a9", "#e0a458", "#c97b9a", "#6b7a99"];
 const DEMO_STORAGE_KEY = "queuebrew-demo-mode";
 
+const EMPTY_ESTIMATE: Estimate = {
+  status: "unavailable",
+  message: null,
+  entriesToday: 0,
+  entriesLast15: 0,
+  entriesLast30: 0,
+  paidToday: 0,
+  waitMinutes: null,
+  fluidWaitMinutes: null,
+  waitAlertMinutes: 0,
+  longWait: false,
+  method: "model",
+  paceFactor: null,
+  payRatio: null,
+  paceNote: null,
+  staff: { serving: 2, payment: 1 },
+  staffSource: "usual",
+  plan: {
+    date: "", isToday: true, source: "usual", needed: null, measured: false, customersFrom: 0, expectedCustomers: null, expectedToday: null,
+    expectedSoFar: 0, entriesSoFar: 0,
+    now: { serving: 2, payment: 1 }, next: null, slots: [],
+  },
+  actions: [],
+  outOfRange: [],
+};
 const EMPTY_DASHBOARD: Dashboard = {
-  occupancy: 0,
-  arrivals: 0,
-  departures: 0,
-  todayArrivals: 0,
-  recordedAt: null,
-  dataSource: "",
   hasData: false,
-  prediction: null,
-  trend: [],
+  lastEntryAt: null,
+  dataSource: "",
+  estimate: EMPTY_ESTIMATE,
   heatmap: [],
-  notificationsEnabled: false,
-  alertThreshold: 0,
+};
+
+const VIEWS: Record<View, { title: string; subtitle: string }> = {
+  dashboard: { title: "Dashboard", subtitle: "A little clarity on the line and what needs your attention." },
+  patterns: { title: "Entry patterns", subtitle: "Find the service hours that bring the most people through the door." },
+  model: { title: "Model health", subtitle: "How the wait estimate is made and how it compares with the register." },
+  shifts: { title: "Shift plan", subtitle: "Tell the estimate who is serving at each station today." },
+  settings: { title: "Settings", subtitle: "Configure the cafeteria, data sources, and access." },
 };
 
 function readDemoPreference(): boolean {
@@ -51,7 +80,11 @@ function readDemoPreference(): boolean {
   }
 }
 
-function StatCard({ label, value, note }: { label: string; value: number | string | null; note: string }) {
+function minutes(value: number | null | undefined, digits = 0): string | null {
+  return value === null || value === undefined ? null : `${value.toFixed(digits)} min`;
+}
+
+function StatCard({ label, value, note, empty = "No data" }: { label: string; value: number | string | null; note: string; empty?: string }) {
   return (
     <section className={styles.statCard}>
       <div className={styles.statLabel}>
@@ -62,7 +95,7 @@ function StatCard({ label, value, note }: { label: string; value: number | strin
         <span className={styles.srOnly}>{note}</span>
       </div>
       <div className={styles.statValue}>
-        {value === null ? <span className={styles.statEmpty}>No data</span> : <strong>{value}</strong>}
+        {value === null ? <span className={styles.statEmpty}>{empty}</span> : <strong>{value}</strong>}
       </div>
     </section>
   );
@@ -106,18 +139,20 @@ function DateRangeMenu({ days, onChange }: { days: RangeDays; onChange: (days: R
   );
 }
 
-function ActivityChart({ data, days, threshold }: { data: Dashboard; days: RangeDays; threshold: number }) {
+function dailyEntries(cells: HeatCell[], days: RangeDays): { day: string; entries: number }[] {
+  const daily = new Map<string, number>();
+  for (const cell of cells) daily.set(cell.day, (daily.get(cell.day) ?? 0) + cell.entries);
+  return [...daily.entries()].sort(([a], [b]) => a.localeCompare(b)).slice(-days).map(([day, entries]) => ({ day, entries }));
+}
+
+function ActivityChart({ data, days }: { data: Dashboard; days: RangeDays }) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const points = useMemo(() => {
-    const daily = new Map<string, number>();
-    for (const cell of data.heatmap) daily.set(cell.day, Math.max(daily.get(cell.day) ?? 0, cell.occupancy));
-    return [...daily.entries()].sort(([a], [b]) => a.localeCompare(b)).slice(-days).map(([day, value]) => ({
-      key: day,
-      label: new Date(`${day}T12:00:00`).toLocaleDateString("en", { month: "short", day: "numeric" }),
-      value,
-    }));
-  }, [data.heatmap, days]);
-  const maximum = Math.max(threshold, 1, ...points.map((point) => point.value));
+  const points = useMemo(() => dailyEntries(data.heatmap, days).map(({ day, entries }) => ({
+    key: day,
+    label: new Date(`${day}T12:00:00`).toLocaleDateString("en", { month: "short", day: "numeric" }),
+    value: entries,
+  })), [data.heatmap, days]);
+  const maximum = Math.max(1, ...points.map((point) => point.value));
   const chartPoints = points.map((point, index) => ({
     ...point,
     x: 42 + index * 776 / Math.max(1, points.length - 1),
@@ -134,7 +169,7 @@ function ActivityChart({ data, days, threshold }: { data: Dashboard; days: Range
 
   return (
     <div className={styles.chartContainer}>
-      <svg viewBox="0 0 860 290" role="img" aria-label={`Peak queue length over the last ${days} days`}
+      <svg viewBox="0 0 860 290" role="img" aria-label={`Door entries per day over the last ${days} days`}
         onPointerLeave={() => setActiveIndex(null)}
         onPointerMove={(event) => {
           if (!points.length) return;
@@ -166,7 +201,7 @@ function ActivityChart({ data, days, threshold }: { data: Dashboard; days: Range
       </svg>
       {active && (
         <div className={styles.chartTooltip} style={{ left: `${active.x / 860 * 100}%` }} role="status">
-          <strong>{active.label}</strong><span>Peak queue <b>{active.value}</b></span>
+          <strong>{active.label}</strong><span>Entries <b>{active.value}</b></span>
         </div>
       )}
     </div>
@@ -174,21 +209,21 @@ function ActivityChart({ data, days, threshold }: { data: Dashboard; days: Range
 }
 
 function Breakdown({ data, days, profile }: { data: Dashboard; days: RangeDays; profile: CafeteriaProfile }) {
-  const selectedDays = [...new Set(data.heatmap.map((cell) => cell.day))].sort().slice(-days);
-  const cells = data.heatmap.filter((cell) => selectedDays.includes(cell.day));
-  const total = cells.reduce((sum, cell) => sum + cell.occupancy, 0);
+  const selectedDays = new Set(dailyEntries(data.heatmap, days).map((item) => item.day));
+  const cells = data.heatmap.filter((cell) => selectedDays.has(cell.day));
+  const total = cells.reduce((sum, cell) => sum + cell.entries, 0);
   return (
-    <section className={styles.analyticsSurface} aria-label={`Service period occupancy over the last ${days} days`}>
-      <div className={styles.surfaceHeading}><h2>By service period</h2><span>Average queue and share</span></div>
+    <section className={styles.analyticsSurface} aria-label={`Door entries by service period over the last ${days} days`}>
+      <div className={styles.surfaceHeading}><h2>By service period</h2><span>Entries per day and share</span></div>
       <div className={styles.analyticsInset + " " + styles.breakdown}>
         {profile.periods.map((period, index) => {
-          const matching = cells.filter((cell) => cell.hour >= period.startHour && cell.hour < period.endHour);
-          const sum = matching.reduce((value, cell) => value + cell.occupancy, 0);
+          const sum = cells.filter((cell) => cell.hour >= period.startHour && cell.hour < period.endHour)
+            .reduce((value, cell) => value + cell.entries, 0);
           return (
             <div className={styles.breakdownRow} key={`${period.label}-${period.startHour}`}>
               <span className={styles.breakdownDot} style={{ background: PERIOD_COLORS[index % PERIOD_COLORS.length] }} />
               <span className={styles.breakdownName}>{period.label} <small>{hourLabel(period.startHour)}-{hourLabel(period.endHour)}</small></span>
-              <strong>{matching.length ? Math.round(sum / matching.length) : "None"}</strong>
+              <strong>{selectedDays.size ? Math.round(sum / selectedDays.size) : "None"}</strong>
               <span className={styles.breakdownPercent}>{total ? Math.round(sum / total * 100) : 0}%</span>
             </div>
           );
@@ -200,9 +235,10 @@ function Breakdown({ data, days, profile }: { data: Dashboard; days: RangeDays; 
 
 function Heatmap({ cells, profile }: { cells: HeatCell[]; profile: CafeteriaProfile }) {
   const hours = profileHours(profile);
-  const threshold = profile.occupancyAlertThreshold;
   const days = [...new Set(cells.map((cell) => cell.day))].sort().slice(-7);
-  const lookup = new Map(cells.map((cell) => [`${cell.day}-${cell.hour}`, cell.occupancy]));
+  const shown = cells.filter((cell) => days.includes(cell.day));
+  const busiest = Math.max(1, ...shown.map((cell) => cell.entries));
+  const lookup = new Map(shown.map((cell) => [`${cell.day}-${cell.hour}`, cell.entries]));
   return (
     <div className={styles.heatScroll}>
       <div className={styles.heatmap} style={{ gridTemplateColumns: `95px repeat(${hours.length}, minmax(52px, 1fr))` }}>
@@ -213,16 +249,94 @@ function Heatmap({ cells, profile }: { cells: HeatCell[]; profile: CafeteriaProf
             <div className={styles.heatDay}>{new Date(`${day}T12:00:00`).toLocaleDateString("en", { weekday: "short", day: "numeric" })}</div>
             {hours.map((hour) => {
               const value = lookup.get(`${day}-${hour}`);
-              const level = value === undefined ? 0 : value >= threshold ? 4 : value >= threshold * 0.75 ? 3 : value >= threshold * 0.5 ? 2 : 1;
-              return <div className={styles.heatCell} data-level={level} key={hour}
-                title={value === undefined ? "No reading" : `${day} ${hourLabel(hour)}: ${value} people`}
-                aria-label={value === undefined ? `${day} ${hourLabel(hour)} no reading` : `${day} ${hourLabel(hour)} ${value} people`} />;
+              const level = value === undefined ? 0 : Math.min(4, Math.max(1, Math.ceil(value / busiest * 4)));
+              const label = value === undefined ? `${day} ${hourLabel(hour)} no entries` : `${day} ${hourLabel(hour)} ${value} entries`;
+              return <div className={styles.heatCell} data-level={level} key={hour} title={label} aria-label={label} />;
             })}
           </div>
         ))}
       </div>
-      {!days.length && <p className={styles.planWaiting}>No readings in the last 7 days.</p>}
+      {!days.length && <p className={styles.planWaiting}>No entries in the last 7 days.</p>}
     </div>
+  );
+}
+
+function EstimateNotes({ estimate }: { estimate: Estimate }) {
+  if (estimate.status !== "ready") {
+    return estimate.message ? <p className={styles.emptyHint}>{estimate.message}</p> : null;
+  }
+  if (!estimate.outOfRange.length) return null;
+  return (
+    <div className={styles.previewNotice} role="note">
+      <strong>Outside the simulated range.</strong> The estimate is less certain: {estimate.outOfRange.join(" ")}
+    </div>
+  );
+}
+
+function ModelView({ data, check }: { data: Dashboard; check: ModelCheck | null }) {
+  const estimate = data.estimate;
+  const overall = check?.overall;
+  return (
+    <>
+      <div className={styles.statsGrid}>
+        <StatCard label="Estimated wait" value={minutes(estimate.waitMinutes, 1)} empty="No estimate"
+          note={estimate.method === "calibrated" ? "Model with today's line pace, for someone entering now, service excluded" : "Model at the measured pace, for someone entering now, service excluded"} />
+        <StatCard label="Line pace today" value={estimate.paceFactor === null ? null : `${estimate.paceFactor.toFixed(2)}x`} empty="Not yet"
+          note="Speed of the line fitted to today's Payment done presses; 1.00x is the pace measured on 27 Nov 2026" />
+        <StatCard label="Register error" value={minutes(overall?.calibratedMaeMinutes, 1)} empty="Not yet" note="Mean absolute error of the calibrated estimate against waits measured at the register" />
+        <StatCard label="Matched payments" value={overall ? overall.count : null} note={`Register payments matched to door entries in the last ${check?.historyDays ?? 30} days`} />
+      </div>
+      <EstimateNotes estimate={estimate} />
+      {estimate.paceNote && <p className={styles.emptyHint}>{estimate.paceNote}</p>}
+      <section className={styles.analyticsSurface}>
+        <div className={styles.surfaceHeading}><h2>Register check</h2><span>{check?.mode === "simulation" ? "Simulation payments" : "Payment done presses"}</span></div>
+        <div className={styles.analyticsInset + " " + styles.alertInset}>
+          <strong>
+            {check?.modelError
+              ? check.modelError
+              : overall?.calibratedMaeMinutes !== null && overall?.calibratedMaeMinutes !== undefined
+                ? `${overall.calibratedMaeMinutes.toFixed(1)} min error with pace, ${overall.maeMinutes?.toFixed(1)} min without`
+                : "Waiting for register payments"}
+          </strong>
+          <p>Pay ratio from earlier days: {check?.payRatio === null || check?.payRatio === undefined ? "not known yet" : check.payRatio.toFixed(2)}.</p>
+        </div>
+      </section>
+      <section className={styles.analyticsSurface + " " + styles.planPanel}>
+        <div className={styles.surfaceHeading}><h2>Register check by half-hour</h2><span>Last {check?.historyDays ?? 30} days, {check?.days ?? 0} service days</span></div>
+        <div className={styles.analyticsInset + " " + styles.planInset}>
+          {check?.halfHours.length ? (
+            <div className={styles.planScroll}>
+              <table className={styles.planTable}>
+                <thead><tr><th>Entered</th><th>Matched</th><th>Measured wait</th><th>With pace</th><th>Error with pace</th><th>Model only</th><th>Error, model only</th></tr></thead>
+                <tbody>{check.halfHours.map((row) => (
+                  <tr key={row.start}>
+                    <td>{row.start}</td>
+                    <td>{row.count}</td>
+                    <td>{minutes(row.measuredMinutes, 1)}</td>
+                    <td>{minutes(row.calibratedMinutes, 1)}</td>
+                    <td>{minutes(row.calibratedMaeMinutes, 1)}</td>
+                    <td>{minutes(row.estimateMinutes, 1)}</td>
+                    <td>{minutes(row.maeMinutes, 1)}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ) : (
+            <p className={styles.planWaiting}>Payments matched to door entries between 11:30 and 15:00 appear here.</p>
+          )}
+        </div>
+      </section>
+      <section className={styles.analyticsSurface + " " + styles.planPanel}>
+        <div className={styles.surfaceHeading}><h2>Long wait alert</h2><span>Staff console and dashboard</span></div>
+        <div className={styles.analyticsInset + " " + styles.alertInset}>
+          <strong>{estimate.longWait ? "Alert showing now" : `Shows at ${estimate.waitAlertMinutes} minutes`}</strong>
+          <p>
+            While the estimate is at or above {estimate.waitAlertMinutes} minutes, the staff console and this dashboard show a long wait
+            alert. Change the threshold in Settings, Cafeteria profile.
+          </p>
+        </div>
+      </section>
+    </>
   );
 }
 
@@ -238,11 +352,11 @@ function AdminDashboard() {
   const [config, setConfig] = useAppConfig();
   const profile = config?.profile ?? null;
   const [liveData, setLiveData] = useState<Dashboard | null>(null);
-  const [livePlan, setLivePlan] = useState<Plan | null>(null);
+  const [liveCheck, setLiveCheck] = useState<ModelCheck | null>(null);
   const [demoEnabled, setDemoEnabled] = useState(false);
-  const demo = useMemo(() => profile ? { data: demoDashboard(profile), plan: demoPlan(profile) } : null, [profile]);
+  const demo = useMemo(() => profile ? { data: demoDashboard(profile), check: demoModelCheck() } : null, [profile]);
   const data = demoEnabled && demo ? demo.data : liveData ?? EMPTY_DASHBOARD;
-  const plan = demoEnabled && demo ? demo.plan : livePlan;
+  const check = demoEnabled && demo ? demo.check : liveCheck;
   const [connection, setConnection] = useState<"loading" | "live" | "offline">("loading");
   const [view, setView] = useState<View>("dashboard");
   const [days, setDays] = useState<RangeDays>(30);
@@ -252,17 +366,18 @@ function AdminDashboard() {
   }, []);
 
   useEffect(() => {
+    if (view !== "model") return;
     let active = true;
-    async function refreshPlan() {
+    async function refreshCheck() {
       try {
-        const response = await apiFetch("/api/plan");
-        if (response.ok && active) setLivePlan(await response.json());
-      } catch { /* The plan panel keeps its last valid result. */ }
+        const response = await apiFetch("/api/admin/model");
+        if (response.ok && active) setLiveCheck(await response.json());
+      } catch { /* The register check keeps its last valid result. */ }
     }
-    void refreshPlan();
-    const timer = window.setInterval(() => void refreshPlan(), POLL_INTERVAL_MS * 6);
+    void refreshCheck();
+    const timer = window.setInterval(() => void refreshCheck(), POLL_INTERVAL_MS * 6);
     return () => { active = false; window.clearInterval(timer); };
-  }, []);
+  }, [view]);
 
   useEffect(() => {
     let active = true;
@@ -288,8 +403,7 @@ function AdminDashboard() {
     } catch { /* The choice still applies to this page view. */ }
   }
 
-  const prediction = data.prediction;
-  const hasValidationError = prediction?.validationMae !== null && prediction?.validationMae !== undefined;
+  const estimate = data.estimate;
   const simulation = config?.mode === "simulation";
   const { status: simulationStatus } = useSimulationStatus(simulation && !demoEnabled, POLL_INTERVAL_MS);
   const badge: HeaderBadge = demoEnabled
@@ -299,13 +413,7 @@ function AdminDashboard() {
       : simulation
         ? { label: simulationStatus?.paused ? "Simulation paused" : `Simulation ${simulationStatus ? `${simulationStatus.speed}x` : ""}`.trim(), tone: "simulation" }
         : { label: "Live", tone: "live" };
-  const title = view === "dashboard" ? "Dashboard" : view === "patterns" ? "Queue patterns" : view === "model" ? "Model health" : "Settings";
-  const subtitle = view === "dashboard"
-    ? "A little clarity on the queue and what needs your attention."
-    : view === "patterns"
-      ? "Find the service hours that need more capacity."
-      : view === "model" ? "Track forecast quality and staff alerts." : "Configure the cafeteria, data sources, and access.";
-  const threshold = profile?.occupancyAlertThreshold ?? 0;
+  const stationOrder = profile?.stations.map((station) => station.name).join(", ") ?? "";
 
   return (
     <div className={styles.page}>
@@ -315,7 +423,7 @@ function AdminDashboard() {
 
       <main className={styles.workspaceContent} id="dashboard">
         <div className={styles.pageHeading}>
-          <div><h1>{title}</h1><p>{subtitle}</p></div>
+          <div><h1>{VIEWS[view].title}</h1><p>{VIEWS[view].subtitle}</p></div>
           {view === "dashboard" && <DateRangeMenu days={days} onChange={setDays} />}
         </div>
         {connection === "offline" && !demoEnabled && (
@@ -328,16 +436,47 @@ function AdminDashboard() {
 
         {view === "dashboard" && profile && (
           <>
+            <section className={styles.analyticsSurface + " " + styles.nowPanel} aria-labelledby="now-heading">
+              <div className={styles.surfaceHeading}><h2 id="now-heading">Right now</h2><span>{data.now ? new Date(data.now).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: profile.timezone }) : ""}</span></div>
+              <div className={styles.analyticsInset + " " + styles.nowInset}>
+                <ActionList actions={estimate.actions} profile={profile}
+                  empty={estimate.status === "closed" ? "Service is closed. Staff needed is measured from the door counter during service." : "Everything is on plan. Nothing to do right now."} />
+                <StaffingLine plan={estimate.plan} profile={profile} />
+              </div>
+            </section>
             <div className={styles.statsGrid}>
-              <StatCard label="Current queue" value={data.hasData ? data.occupancy : null} note="People currently counted in the queue" />
-              <StatCard label="Estimated wait" value={prediction ? Math.round(prediction.waitMinutes) : null} note="Predicted waiting time in minutes" />
-              <StatCard label="Arrivals today" value={data.hasData ? data.todayArrivals : null} note="People counted entering today" />
-              <StatCard label="Staff needed" value={prediction?.recommendedStaff ?? null} note="Suggested staff for the current service hour" />
+              <StatCard label="Estimated wait" value={estimate.waitMinutes === null ? null : `${Math.round(estimate.waitMinutes)} min`}
+                empty={estimate.status === "closed" ? "Closed" : "No estimate"}
+                note={`Estimated queueing time for someone entering now, service excluded${estimate.method === "calibrated" ? ", at today's line pace" : ""}`} />
+              <StatCard label="Entries today" value={data.hasData ? `${estimate.entriesToday}${estimate.plan.expectedToday ? ` of ${estimate.plan.expectedToday}` : ""}` : null}
+                note={`People counted entering through the door today${estimate.plan.expectedToday ? `, of ${estimate.plan.expectedToday} expected` : ""}`} />
+              <StatCard label="Staff needed" value={estimate.plan.needed ? `${estimate.plan.needed.serving} / ${estimate.plan.needed.payment}` : null}
+                empty="Not yet"
+                note={estimate.plan.needed
+                  ? `For the next 30 minutes at ${stationOrder}, from ${estimate.plan.needed.ratePerMinute} people a minute counted at the door in the last 15 minutes`
+                  : "Measured during service, once the door counter has counted 10 people today"} />
+              <StatCard label="Staff now" value={`${estimate.staff.serving} / ${estimate.staff.payment}`}
+                note={`People now at ${stationOrder}, from today's ${estimate.staffSource === "auto" ? "automatic" : estimate.staffSource === "manual" ? "saved" : "usual"} plan`} />
             </div>
+            <EstimateNotes estimate={estimate} />
+            <section className={styles.analyticsSurface + " " + styles.todayPanel} aria-labelledby="today-heading">
+              <div className={styles.surfaceHeading}>
+                <h2 id="today-heading">{!estimate.plan.measured ? "Daily plan" : estimate.plan.isToday ? "Staff needed today" : `Staff needed on ${dayName(estimate.plan.date)}`}</h2>
+                <span>{estimate.plan.measured
+                  ? `About ${estimate.plan.expectedCustomers} customers, from ${estimate.plan.customersFrom} measured day${estimate.plan.customersFrom === 1 ? "" : "s"}; plan in force: ${estimate.plan.source === "auto" ? "automatic" : estimate.plan.source === "manual" ? "saved by hand" : "usual staff"}`
+                  : "Waiting for measurements"}</span>
+              </div>
+              <div className={styles.analyticsInset + " " + styles.planInset}>
+                {estimate.plan.measured && estimate.plan.slots.length
+                  ? <PlanTable plan={estimate.plan} profile={profile} />
+                  : <p className={styles.planWaiting}>The daily plan is built from measured days only. It appears after the door counter has recorded a service day; until then the usual staff apply, and Staff needed above follows the live door counts.</p>}
+                <button type="button" className={styles.linkButton} onClick={() => setView("shifts")}>Change the plan in Shifts</button>
+              </div>
+            </section>
             <div className={styles.dashboardGrid}>
-              <section className={styles.analyticsSurface + " " + styles.activityPanel} aria-label="Queue activity">
+              <section className={styles.analyticsSurface + " " + styles.activityPanel} aria-label="Door entries">
                 <div className={styles.analyticsInset + " " + styles.chartInset}>
-                  <ActivityChart data={data} days={days} threshold={threshold} />
+                  <ActivityChart data={data} days={days} />
                 </div>
               </section>
               <Breakdown data={data} days={days} profile={profile} />
@@ -348,89 +487,17 @@ function AdminDashboard() {
 
         {view === "patterns" && profile && (
           <section className={styles.analyticsSurface + " " + styles.patternsPanel}>
-            <div className={styles.surfaceHeading}><h2>Historical occupancy</h2><span>Past 7 days</span></div>
+            <div className={styles.surfaceHeading}><h2>Entries by hour</h2><span>Past 7 days</span></div>
             <div className={styles.analyticsInset + " " + styles.heatInset}>
-              <p>Hourly queue length highlights recurring rush periods. The darkest cells reach the alert threshold of {threshold} people.</p>
+              <p>Door entries per hour highlight recurring rush periods. The darkest cells are the busiest hours of the week shown.</p>
               <Heatmap cells={data.heatmap} profile={profile} />
             </div>
           </section>
         )}
 
-        {view === "model" && (
-          <>
-            <div className={styles.statsGrid}>
-              <StatCard label="Estimated wait" value={prediction ? Math.round(prediction.waitMinutes) : null} note="Minutes for the current queue" />
-              <StatCard label="Staff needed" value={prediction?.recommendedStaff ?? null} note="Current service hour" />
-              <StatCard label="Validation error" value={hasValidationError ? prediction.validationMae!.toFixed(1) : null} note="Mean absolute error in minutes on held-out observations" />
-              <StatCard label="Training readings" value={prediction?.trainingSamples ?? null} note="Historical waits used to train the model" />
-            </div>
-            <div className={styles.dashboardGrid}>
-              <section className={styles.analyticsSurface}>
-                <div className={styles.surfaceHeading}><h2>Prediction quality</h2><span>Held-out data</span></div>
-                <div className={styles.analyticsInset + " " + styles.infoInset}>
-                  <strong>{hasValidationError ? `${prediction.validationMae!.toFixed(1)} minutes mean absolute error` : "Waiting for measured waits"}</strong>
-                  <p>FastAPI retrains on measured service waits on a fixed interval. Validation error appears after enough observations are available.</p>
-                </div>
-              </section>
-              <section className={styles.analyticsSurface}>
-                <div className={styles.surfaceHeading}><h2>Staff notifications</h2><span>Pushover</span></div>
-                <div className={styles.analyticsInset + " " + styles.infoInset}>
-                  <strong>{data.notificationsEnabled ? "Alerts enabled" : "Ready to configure"}</strong>
-                  <p>{data.notificationsEnabled
-                    ? `High demand alerts are sent when occupancy reaches ${threshold} people.`
-                    : "Add Pushover keys to the local environment to enable high demand alerts."}</p>
-                </div>
-              </section>
-            </div>
-            <section className={styles.analyticsSurface + " " + styles.planPanel}>
-              <div className={styles.surfaceHeading}>
-                <h2>Hourly staffing plan</h2>
-                <span>M/M/c queue model and discrete-event simulation</span>
-              </div>
-              <div className={styles.analyticsInset + " " + styles.planInset}>
-                {plan?.status === "ready" ? (
-                  <>
-                    <div className={styles.shiftSummary}>
-                      <strong>Suggested shift blocks</strong>
-                      {plan.shifts.map((shift) => (
-                        <span key={shift.startHour}>
-                          {hourLabel(shift.startHour)} to {hourLabel(shift.endHour)}: {shift.staff} staff
-                        </span>
-                      ))}
-                    </div>
-                    <div className={styles.planScroll}>
-                      <table className={styles.planTable}>
-                        <thead><tr><th>Hour</th><th>Arrivals / hour</th><th>Suggested staff</th><th>M/M/c wait</th><th>Simulated wait</th></tr></thead>
-                        <tbody>{plan.hours.map((row) => (
-                          <tr key={row.hour}>
-                            <td>{hourLabel(row.hour)}</td>
-                            <td>{row.arrivalRate.toFixed(1)}</td>
-                            <td>{row.recommendedStaff ?? `Needs more than ${plan.maxServers ?? profile?.maxServers ?? ""}`}</td>
-                            <td>{row.analyticalWaitMinutes === null ? "Not stable" : `${row.analyticalWaitMinutes.toFixed(1)} min`}</td>
-                            <td>{row.simulatedWaitMinutes === null ? "Not stable" : `${row.simulatedWaitMinutes.toFixed(1)} min`}</td>
-                          </tr>
-                        ))}</tbody>
-                      </table>
-                    </div>
-                    {!demoEnabled && <a className={styles.arenaLink} href={apiUrl("/api/arena.csv")}>Download Arena input CSV</a>}
-                    <p className={styles.arenaNote}>
-                      {plan.serviceSource === "profile"
-                        ? `Service time: ${plan.serviceSecondsMean?.toFixed(1)} s from the cafeteria profile until measured service times exist. `
-                        : plan.serviceSecondsMean !== null ? `Service time: ${plan.serviceSecondsMean.toFixed(1)} s measured. ` : ""}
-                      Arena comparison requires the external Arena model and physical measurements.
-                    </p>
-                  </>
-                ) : (
-                  <p className={styles.planWaiting}>
-                    {plan?.status === "needs-service-data"
-                      ? "Service-time measurements are needed before staffing can be calculated."
-                      : "Arrival and service measurements are needed before staffing can be calculated."}
-                  </p>
-                )}
-              </div>
-            </section>
-          </>
-        )}
+        {view === "model" && profile && <ModelView data={data} check={check} />}
+
+        {view === "shifts" && config && <ShiftPlanEditor config={config} onConfigChange={setConfig} />}
 
         {view === "settings" && config && (
           <SettingsView config={config} onConfigChange={setConfig} demoEnabled={demoEnabled} onDemoChange={changeDemo} />
@@ -440,13 +507,14 @@ function AdminDashboard() {
       <div className={styles.quickActions} aria-label="Quick navigation">
         <a href="/staff" aria-label="Open staff console"><Radio size={19} /></a>
         <span aria-hidden="true" />
-        <button type="button" onClick={() => setView("model")} aria-label="View staff alerts"><Bell size={19} />{!data.notificationsEnabled && <i />}</button>
+        <button type="button" onClick={() => setView("model")} aria-label={estimate.longWait ? "Long wait alert, view model" : "View long wait alert"}><Bell size={19} />{estimate.longWait && <i />}</button>
       </div>
       <nav className={styles.bottomNav} aria-label="Dashboard sections">
         {([
           { id: "dashboard", label: "Dashboard", icon: Home },
           { id: "patterns", label: "Patterns", icon: CalendarDays },
           { id: "model", label: "Model", icon: Activity },
+          { id: "shifts", label: "Shifts", icon: ClipboardList },
           { id: "settings", label: "Settings", icon: Settings },
         ] as const).map((item) => {
           const Icon = item.icon;

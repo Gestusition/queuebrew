@@ -95,7 +95,7 @@
   color: #62728a;
   font-size: 12px;
 }
-.emptyHint { margin: 18px 0 0; color: #697587; font-size: 13px; }
+.emptyHint { margin: 18px 0 0; color: #5f6b7a; font-size: 13px; }
 .statsGrid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -168,7 +168,7 @@
   gap: 10px;
 }
 .surfaceHeading h2 { margin: 0; color: #4a4b4f; font-size: 14px; font-weight: 500; }
-.surfaceHeading > span { color: #989a9f; font-size: 11px; }
+.surfaceHeading > span { color: #646a75; font-size: 11px; }
 .activityPanel { display: flex; min-height: 437px; }
 .chartInset { flex: 1; overflow: hidden; }
 .chartContainer { position: relative; min-height: 425px; padding: 10px 8px 2px; }
@@ -228,7 +228,7 @@
 .breakdownPercent { width: 38px; color: #9b9ca0; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
 .patternsPanel { margin-top: 6px; }
 .heatInset { padding: 24px; }
-.heatInset p { margin: 0 0 22px; color: #697587; font-size: 13px; }
+.heatInset p { margin: 0 0 22px; color: #5f6b7a; font-size: 13px; }
 .heatScroll { overflow-x: auto; }
 .heatmap { display: grid; gap: 7px; }
 .heatCorner, .heatHour, .heatDay { color: #8a939e; font-size: 11px; }
@@ -242,19 +242,25 @@
 .heatCell[data-level="4"] { background: #168fc1; }
 .heatCell:hover { outline: 2px solid #3478f6; outline-offset: 1px; }
 .infoInset { min-height: 300px; padding: 34px; }
+.nowPanel { margin-bottom: 24px; }
+.nowInset { display: grid; gap: 14px; padding: 20px 24px; }
+.todayPanel { margin: 0 0 24px; }
+.linkButton { margin: 12px 12px 0; padding: 0; border: 0; background: transparent; color: #3563e9; font-size: 13px; font-weight: 600; cursor: pointer; }
+.linkButton:hover { text-decoration: underline; }
+.alertInset { padding: 24px 34px; }
+.alertInset strong { display: block; margin-bottom: 8px; font-size: 18px; font-weight: 550; }
+.alertInset p { max-width: 640px; margin: 0; color: #5f6b7a; font-size: 14px; line-height: 1.6; }
+.longWait { display: flex; flex-direction: column; gap: 4px; margin: 0 0 24px; padding: 14px 18px; border: 1px solid #e8b4bc; border-left: 4px solid #b3384c; border-radius: 14px; background: #fff6f7; color: #7d2533; font-size: 13px; line-height: 1.45; }
+.longWait strong { font-size: 16px; font-weight: 700; }
 .infoInset strong { display: block; margin-bottom: 12px; font-size: 24px; font-weight: 550; letter-spacing: -.6px; }
-.infoInset p { max-width: 460px; margin: 0; color: #697587; font-size: 14px; line-height: 1.65; }
+.infoInset p { max-width: 460px; margin: 0; color: #5f6b7a; font-size: 14px; line-height: 1.65; }
 .planPanel { margin-top: 24px; }
 .planInset { padding: 16px 22px 22px; }
 .planScroll { overflow-x: auto; }
-.shiftSummary { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 14px; border-bottom: 1px solid #e5e5e5; color: #667284; font-size: 12px; }
-.shiftSummary strong { color: #465365; font-weight: 650; }
 .planTable { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
-.planTable th { padding: 12px 14px; color: #798493; font-weight: 600; white-space: nowrap; }
+.planTable th { padding: 12px 14px; color: #5f6b7a; font-weight: 600; white-space: nowrap; }
 .planTable td { padding: 13px 14px; border-top: 1px solid #e5e5e5; color: #505965; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.arenaLink { display: inline-block; margin: 16px 14px 0; color: #3563e9; font-size: 12px; font-weight: 600; }
-.arenaLink:hover { text-decoration: underline; }
-.arenaNote, .planWaiting { margin: 14px; color: #87919d; font-size: 12px; line-height: 1.5; }
+.planWaiting { margin: 14px; color: #5f6b7a; font-size: 12px; line-height: 1.5; }
 .quickActions {
   position: fixed;
   z-index: 29;
@@ -267,7 +273,7 @@
 .quickActions button, .quickActions a { position: relative; display: grid; place-items: center; padding: 5px; border: 0; background: transparent; color: #303942; }
 .quickActions button:hover, .quickActions a:hover { color: #3563e9; }
 .quickActions > span { width: 1px; height: 17px; background: #e4e7ec; }
-.quickActions i { position: absolute; right: 0; top: 0; width: 8px; height: 8px; border-radius: 50%; background: #2dbb69; }
+.quickActions i { position: absolute; right: 0; top: 0; width: 8px; height: 8px; border-radius: 50%; background: #b3384c; }
 .bottomNav {
   position: fixed;
   z-index: 30;

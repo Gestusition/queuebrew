@@ -5,31 +5,39 @@ import { apiFetch } from "./api";
 
 export type Period = { label: string; startHour: number; endHour: number };
 export type ArrivalInterval = { start: string; end: string; weight: number };
-export type Station = { id: string; name: string; servers: number; serviceSeconds: number; wetServiceSeconds: number | null };
+export type StationId = "serving" | "payment";
+export const STATION_IDS: StationId[] = ["serving", "payment"];
+export type Task = { id: "soup" | "side" | "main" | "payment"; name: string; seconds: number; sdSeconds: number };
+export type Station = { id: StationId; name: string; staff: number; tasks: Task[] };
 export type Weekday = "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
 export const WEEKDAYS: Weekday[] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
 export type CafeteriaProfile = {
   name: string;
   timezone: string;
-  openHour: number;
-  closeHour: number;
+  openTime: string;
+  closeTime: string;
   periods: Period[];
   arrivalIntervals: ArrivalInterval[];
   dailyCustomers: Record<Weekday, number>;
-  wetShare: number;
-  menuCategories: string[];
   stations: Station[];
-  occupancyAlertThreshold: number;
-  targetWaitMinutes: number;
-  maxUtilization: number;
-  maxServers: number;
+  waitAlertMinutes: number;
+  autoStaffing: boolean;
+  autoDailyCustomers: boolean;
+  autoArrivalPattern: boolean;
   sensorMissRate: number;
   sensorDoubleCountRate: number;
 };
 
 export type DataMode = "live" | "simulation";
-export type AppConfig = { profile: CafeteriaProfile; mode: DataMode };
+export type Measured = {
+  days: number;
+  dailyCustomers: Partial<Record<Weekday, number>>;
+  daysPerWeekday: Partial<Record<Weekday, number>>;
+  arrivalShares: number[] | null;
+};
+// `profile` is in effect (measured values where automatic); `stored` is what admins edit.
+export type AppConfig = { profile: CafeteriaProfile; stored: CafeteriaProfile; measured: Measured; mode: DataMode };
 
 export function titleCase(value: string): string {
   return value.replace(/-/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -40,7 +48,10 @@ export function hourLabel(hour: number): string {
 }
 
 export function profileHours(profile: CafeteriaProfile): number[] {
-  return Array.from({ length: Math.max(0, profile.closeHour - profile.openHour) }, (_, index) => profile.openHour + index);
+  const [openHour] = profile.openTime.split(":").map(Number);
+  const [closeHour, closeMinute] = profile.closeTime.split(":").map(Number);
+  const lastHour = closeMinute ? closeHour + 1 : closeHour;
+  return Array.from({ length: Math.max(0, lastHour - openHour) }, (_, index) => openHour + index);
 }
 
 export function useAppConfig(): [AppConfig | null, (next: AppConfig) => void] {

@@ -7,12 +7,17 @@ import { AppHeader } from "./AppHeader";
 import { AccountMenu } from "./auth";
 import { useAppConfig } from "./cafeteria";
 import styles from "./staff.module.css";
+import { type Action, ActionList, StaffingLine, type TodayPlan } from "./today";
 
 type Today = {
   payments: number;
   peopleServed: number;
   lastPaymentAt: string | null;
-  occupancy: number;
+  waitMinutes: number | null;
+  waitAlertMinutes: number;
+  longWait: boolean;
+  plan: TodayPlan;
+  actions: Action[];
   undoAvailable: boolean;
   maxPartySize: number;
   mode: "live" | "simulation";
@@ -106,6 +111,16 @@ export function StaffConsole({ backHref, headerActions }: { backHref?: string; h
         {today && (
           <>
             {today.mode === "simulation" && <p className={styles.notice}>Simulation mode is on. Payments are saved to the simulation, not live history.</p>}
+            {today.longWait && today.waitMinutes !== null && (
+              <div className={styles.longWait} role="alert">
+                <strong>Long wait: about {Math.round(today.waitMinutes)} min</strong>
+                <span>Someone entering now is estimated to queue at least {today.waitAlertMinutes} minutes. Ask an admin to add staff in the shift plan.</span>
+              </div>
+            )}
+            <section className={styles.today} aria-label="Staffing today">
+              <StaffingLine plan={today.plan} profile={config?.profile ?? null} />
+              <ActionList actions={today.actions.filter((action) => action.kind === "change" || action.kind === "addNow")} profile={config?.profile ?? null} />
+            </section>
             <section className={styles.panel} aria-labelledby="register-heading">
               <h2 id="register-heading">Register</h2>
               <div className={styles.party}>
@@ -121,7 +136,7 @@ export function StaffConsole({ backHref, headerActions }: { backHref?: string; h
               <button type="button" className={styles.undo} disabled={busy || !today.undoAvailable} onClick={undo}><RotateCcw size={15} aria-hidden="true" /> Undo last payment</button>
             </section>
             <section className={styles.stats} aria-label="Today at the register">
-              <div><span>People in line now</span><strong>{today.occupancy}</strong></div>
+              <div><span>Estimated wait</span><strong>{today.waitMinutes === null ? "No estimate" : `${Math.round(today.waitMinutes)} min`}</strong></div>
               <div><span>Served today</span><strong>{today.peopleServed}</strong></div>
               <div><span>Last payment</span><strong>{lastPayment}</strong></div>
             </section>

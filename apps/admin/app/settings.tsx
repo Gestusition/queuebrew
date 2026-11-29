@@ -40,7 +40,7 @@ export function SettingsView({ config, onConfigChange, demoEnabled, onDemoChange
           <div className={styles.settingRow}>
             <div>
               <strong>Enable demo mode</strong>
-              <p>Show sample queue activity shaped by the cafeteria profile in this browser only. Nothing is stored or sent to the model.</p>
+              <p>Show sample entries and estimates shaped by the cafeteria profile in this browser only. Nothing is stored or sent to the API.</p>
             </div>
             <button type="button" className={styles.toggle} role="switch" aria-checked={demoEnabled}
               aria-label="Enable demo mode" onClick={() => onDemoChange(!demoEnabled)}><span /></button>
@@ -48,8 +48,8 @@ export function SettingsView({ config, onConfigChange, demoEnabled, onDemoChange
           <div className={styles.settingRow + " " + styles.settingDivider}>
             <div>
               <strong>Enable simulation mode</strong>
-              <p>Run the cafeteria as if the counter were connected: the virtual circuit sends entrance and exit crossings through the bridge.
-                Every app then shows simulated data; simulation records are kept apart from live sensor history.</p>
+              <p>Run the cafeteria as if the counter were connected: the virtual circuit sends door entries and register payments through the bridge.
+                Every app then shows simulated data; simulation records and shift plans are kept apart from live ones.</p>
             </div>
             <button type="button" className={styles.toggle} role="switch" aria-checked={simulation} disabled={switching}
               aria-label="Enable simulation mode" onClick={() => void changeSimulation(!simulation)}><span /></button>
@@ -58,7 +58,7 @@ export function SettingsView({ config, onConfigChange, demoEnabled, onDemoChange
         </div>
       </section>
       {simulation && <SimulationPanel />}
-      <ProfileEditor profile={config.profile} onSaved={(profile) => onConfigChange({ ...config, profile })} />
+      <ProfileEditor config={config} onSaved={onConfigChange} />
       <UsersPanel />
     </div>
   );

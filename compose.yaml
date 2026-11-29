@@ -19,8 +19,6 @@ services:
       APP_ENV: ${APP_ENV:-development}
       QUEUEBREW_MODE: ${QUEUEBREW_MODE:-live}
       SQLITE_PATH: /data/queuebrew.sqlite3
-      PUSHOVER_APP_TOKEN: ${PUSHOVER_APP_TOKEN:-}
-      PUSHOVER_USER_KEY: ${PUSHOVER_USER_KEY:-}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3001}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}

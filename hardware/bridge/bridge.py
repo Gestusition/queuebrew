@@ -63,6 +63,10 @@ def post_observation(body: dict) -> None:
     post_json("/api/observations", body)
 
 
+def post_entries(body: dict) -> None:
+    post_json("/api/simulation/observations", body)
+
+
 def post_payments(body: dict) -> None:
     post_json("/api/simulation/payments", body)
 
@@ -161,12 +165,13 @@ def fetch_json(path: str) -> dict:
 
 
 def run_simulation(stop: Event | None = None, poll_seconds: float = 0.5) -> None:
-    """Drive the virtual circuit from the API's simulated clock and post its crossings."""
-    from virtual_circuit import VirtualCircuit  # noqa: PLC0415
+    """Drive the virtual circuit from the API's simulated clock and post its entries and payments."""
+    from virtual_circuit import ProfileError, VirtualCircuit  # noqa: PLC0415
 
     stop = stop or Event()
     circuit = None
     epoch = None
+    plan = None
     profile_checked = 0.0
     last_message = None
 
@@ -186,6 +191,11 @@ def run_simulation(stop: Event | None = None, poll_seconds: float = 0.5) -> None
                 else:
                     circuit.apply_profile(profile)
             status = fetch_json("/api/simulation/clock")
+        except ProfileError as error:
+            # During `bun run dev` an API from the previous run can answer until Compose replaces it.
+            announce(f"Waiting for the API to finish starting: {error}.")
+            stop.wait(2)
+            continue
         except urllib.error.HTTPError as error:
             if error.code == 409:
                 announce("Virtual circuit idle: simulation mode is off. Turn it on in Admin settings.")
@@ -204,29 +214,26 @@ def run_simulation(stop: Event | None = None, poll_seconds: float = 0.5) -> None
             continue
 
         clock = datetime.fromisoformat(status["clock"].replace("Z", "+00:00")).astimezone(UTC)
-        readings = []
         if epoch != status["epoch"] or circuit.clock is None or clock < circuit.clock:
-            if circuit.clock is not None:
-                readings += circuit.close_day(circuit.clock)
+            # A new day or a clock jump: whoever is still in line leaves without paying.
             circuit.reset(clock)
+            plan = None
             epoch = status["epoch"]
             announce(f"Virtual circuit running at {status['speed']:g}x from {status['localClock'][:16]}")
-        readings += circuit.advance(clock)
-        if readings:
-            # One observation per poll keeps API load bounded at high simulation speeds.
-            arrivals = sum(item[1] for item in readings)
-            departures = sum(item[2] for item in readings)
-            body = {
-                "arrivals": arrivals,
-                "departures": departures,
+        if status.get("shiftPlan", []) != plan:
+            plan = status.get("shiftPlan", [])
+            circuit.set_plan(plan)
+        entries = circuit.advance(clock)
+        if entries:
+            # One batch per poll keeps API load bounded at high speeds; each entry keeps its own time.
+            batch = {
                 "eventId": str(uuid.uuid4()),
-                "source": "simulation",
-                "recordedAt": max(item[0] for item in readings).isoformat(),
+                "entries": [{"recordedAt": moment.isoformat(), "arrivals": 1} for moment in entries],
             }
-            deliver(body, f"+{arrivals} / -{departures} at {body['recordedAt'][11:19]} UTC")
+            deliver(batch, f"{len(entries)} entries up to {entries[-1].isoformat()[11:19]} UTC", post_entries)
         payments = circuit.take_payments()
         if payments:
-            # Posted after the crossings so every payment has its arrival recorded first.
+            # Posted after the entries so every payment has its entry recorded first.
             batch = {
                 "eventId": str(uuid.uuid4()),
                 "payments": [{"paidAt": moment.isoformat(), "partySize": 1} for moment in payments],

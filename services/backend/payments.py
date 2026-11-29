@@ -131,7 +131,7 @@ def payments_today(user: dict = Depends(require_staff)):
         "payments": int(summary["payments"]),
         "peopleServed": int(summary["people"]),
         "lastPaymentAt": as_utc(summary["last_paid"]),
-        **{key: estimate[key] for key in ("waitMinutes", "waitAlertMinutes", "longWait")},
+        **{key: estimate[key] for key in ("waitMinutes", "waitAlertMinutes", "longWait", "plan", "actions")},
         "undoAvailable": _undoable(latest),
         "maxPartySize": MAX_PARTY_SIZE,
         "mode": mode,

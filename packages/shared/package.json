@@ -8,6 +8,7 @@
     "./auth": "./src/auth.tsx",
     "./AppHeader": "./src/AppHeader.tsx",
     "./StaffConsole": "./src/StaffConsole.tsx",
+    "./today": "./src/today.tsx",
     "./base.css": "./src/base.css"
   },
   "dependencies": {

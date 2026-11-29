@@ -242,6 +242,11 @@
 .heatCell[data-level="4"] { background: #168fc1; }
 .heatCell:hover { outline: 2px solid #3478f6; outline-offset: 1px; }
 .infoInset { min-height: 300px; padding: 34px; }
+.nowPanel { margin-bottom: 24px; }
+.nowInset { display: grid; gap: 14px; padding: 20px 24px; }
+.todayPanel { margin: 0 0 24px; }
+.linkButton { margin: 12px 12px 0; padding: 0; border: 0; background: transparent; color: #3563e9; font-size: 13px; font-weight: 600; cursor: pointer; }
+.linkButton:hover { text-decoration: underline; }
 .alertInset { padding: 24px 34px; }
 .alertInset strong { display: block; margin-bottom: 8px; font-size: 18px; font-weight: 550; }
 .alertInset p { max-width: 640px; margin: 0; color: #5f6b7a; font-size: 14px; line-height: 1.6; }

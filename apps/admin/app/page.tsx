@@ -3,6 +3,7 @@
 import { apiFetch, POLL_INTERVAL_MS } from "@queuebrew/shared/api";
 import { AppHeader, type HeaderBadge } from "@queuebrew/shared/AppHeader";
 import { AccountMenu, AuthGate } from "@queuebrew/shared/auth";
+import { ActionList, dayName, PlanTable, StaffingLine } from "@queuebrew/shared/today";
 import { type CafeteriaProfile, hourLabel, profileHours, useAppConfig } from "@queuebrew/shared/cafeteria";
 import {
   Activity,
@@ -47,6 +48,11 @@ const EMPTY_ESTIMATE: Estimate = {
   paceNote: null,
   staff: { serving: 2, payment: 1 },
   staffSource: "usual",
+  plan: {
+    date: "", isToday: true, source: "usual", needed: null, expectedCustomers: 0, expectedToday: 0, expectedSoFar: 0, entriesSoFar: 0,
+    now: { serving: 2, payment: 1 }, next: null, slots: [],
+  },
+  actions: [],
   outOfRange: [],
 };
 const EMPTY_DASHBOARD: Dashboard = {
@@ -254,16 +260,6 @@ function Heatmap({ cells, profile }: { cells: HeatCell[]; profile: CafeteriaProf
   );
 }
 
-function LongWaitAlert({ estimate }: { estimate: Estimate }) {
-  if (!estimate.longWait || estimate.waitMinutes === null) return null;
-  return (
-    <div className={styles.longWait} role="alert">
-      <strong>Long wait: about {Math.round(estimate.waitMinutes)} min</strong>
-      <span>Someone entering now is estimated to queue at least {estimate.waitAlertMinutes} minutes. Add staff to that station in the shift plan. The staff console shows the same alert.</span>
-    </div>
-  );
-}
-
 function EstimateNotes({ estimate }: { estimate: Estimate }) {
   if (estimate.status !== "ready") {
     return estimate.message ? <p className={styles.emptyHint}>{estimate.message}</p> : null;
@@ -439,17 +435,40 @@ function AdminDashboard() {
 
         {view === "dashboard" && profile && (
           <>
+            <section className={styles.analyticsSurface + " " + styles.nowPanel} aria-labelledby="now-heading">
+              <div className={styles.surfaceHeading}><h2 id="now-heading">Right now</h2><span>{data.now ? new Date(data.now).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: profile.timezone }) : ""}</span></div>
+              <div className={styles.analyticsInset + " " + styles.nowInset}>
+                <ActionList actions={estimate.actions} profile={profile} empty="Everything is on plan. Nothing to do right now." />
+                <StaffingLine plan={estimate.plan} profile={profile} />
+              </div>
+            </section>
             <div className={styles.statsGrid}>
               <StatCard label="Estimated wait" value={estimate.waitMinutes === null ? null : `${Math.round(estimate.waitMinutes)} min`}
                 empty={estimate.status === "closed" ? "Closed" : "No estimate"}
                 note={`Estimated queueing time for someone entering now, service excluded${estimate.method === "calibrated" ? ", at today's line pace" : ""}`} />
-              <StatCard label="Entries today" value={data.hasData ? estimate.entriesToday : null} note="People counted entering through the door today" />
-              <StatCard label="Entries, last 15 min" value={data.hasData ? estimate.entriesLast15 : null} note="People counted entering in the last 15 minutes" />
+              <StatCard label="Entries today" value={data.hasData ? `${estimate.entriesToday}${estimate.plan.expectedToday ? ` of ${estimate.plan.expectedToday}` : ""}` : null}
+                note={`People counted entering through the door today${estimate.plan.expectedToday ? `, of ${estimate.plan.expectedToday} expected` : ""}`} />
+              <StatCard label="Staff needed" value={estimate.plan.needed ? `${estimate.plan.needed.serving} / ${estimate.plan.needed.payment}` : null}
+                empty="No service"
+                note={estimate.plan.needed?.now
+                  ? `Suggested now at ${stationOrder}`
+                  : estimate.plan.needed ? `Suggested at the busiest time, ${estimate.plan.needed.at} on ${dayName(estimate.plan.date)}, at ${stationOrder}` : "No service day in the next week"} />
               <StatCard label="Staff now" value={`${estimate.staff.serving} / ${estimate.staff.payment}`}
                 note={`People now at ${stationOrder}, from today's ${estimate.staffSource === "auto" ? "automatic" : estimate.staffSource === "manual" ? "saved" : "usual"} plan`} />
             </div>
-            <LongWaitAlert estimate={estimate} />
             <EstimateNotes estimate={estimate} />
+            <section className={styles.analyticsSurface + " " + styles.todayPanel} aria-labelledby="today-heading">
+              <div className={styles.surfaceHeading}>
+                <h2 id="today-heading">{estimate.plan.isToday ? "Staff needed today" : `Staff needed on ${dayName(estimate.plan.date)}`}</h2>
+                <span>{estimate.plan.expectedCustomers} customers expected; plan in force: {estimate.plan.source === "auto" ? "automatic" : estimate.plan.source === "manual" ? "saved by hand" : "usual staff"}</span>
+              </div>
+              <div className={styles.analyticsInset + " " + styles.planInset}>
+                {estimate.plan.slots.length
+                  ? <PlanTable plan={estimate.plan} profile={profile} />
+                  : <p className={styles.planWaiting}>No service day with expected customers in the next week.</p>}
+                <button type="button" className={styles.linkButton} onClick={() => setView("shifts")}>Change the plan in Shifts</button>
+              </div>
+            </section>
             <div className={styles.dashboardGrid}>
               <section className={styles.analyticsSurface + " " + styles.activityPanel} aria-label="Door entries">
                 <div className={styles.analyticsInset + " " + styles.chartInset}>

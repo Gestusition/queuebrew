@@ -124,7 +124,9 @@ test.describe.serial("live cafeteria journey", () => {
       expect((await student.get("/api/payments/today")).status()).toBe(403);
       expect((await student.post("/api/payments", { data: { partySize: 1 } })).status()).toBe(403);
       expect((await student.post("/api/payments/undo")).status()).toBe(403);
-      const { waitMinutes, ...today } = await (await admin.get("/api/payments/today")).json();
+      const { waitMinutes, plan: todayPlan, actions, ...today } = await (await admin.get("/api/payments/today")).json();
+      expect(todayPlan.now.serving, "the staff console shows today's staffing").toBeGreaterThanOrEqual(2);
+      expect(Array.isArray(actions)).toBe(true);
       expect(today).toEqual({
         payments: 0, peopleServed: 0, lastPaymentAt: null, waitAlertMinutes: 10, longWait: false, undoAvailable: false, maxPartySize: 10, mode: "live",
       });
@@ -344,7 +346,7 @@ test.describe.serial("live cafeteria journey", () => {
       const page = await admin.newPage();
       await page.goto(surfaces.admin);
       const entriesToday = page.locator("section").filter({ has: page.getByText("Entries today", { exact: true }) }).locator("strong");
-      await expect(entriesToday).toHaveText("2");
+      await expect(entriesToday, "today's entries, of the customers expected when any are").toHaveText(/^2( of \d+)?$/);
       await expect(page.getByText("Waiting for live sensor readings.", { exact: false })).toHaveCount(0);
     } finally {
       await admin.close();
@@ -570,7 +572,13 @@ test.describe.serial("live cafeteria journey", () => {
       const plan = [{ station: "serving", start: "11:30", end: "13:00", staff: 3 }];
       expect((await admin.post("/api/admin/shift-plan", { data: { date: day, rows: plan } })).status()).toBe(200);
       expect((await (await request.get(`${apiURL}/api/simulation/clock`, { headers: SENSOR })).json()).shiftPlan).toEqual(plan);
-      expect((await (await admin.get("/api/dashboard")).json()).estimate.staff).toEqual({ serving: 3, payment: 1 });
+      const planned = (await (await admin.get("/api/dashboard")).json()).estimate;
+      expect(planned.staff).toEqual({ serving: 3, payment: 1 });
+      // The dashboard and staff console read the day's plan: staffing now, and the next change at 13:00.
+      expect(planned.plan).toMatchObject({ source: "manual", now: { serving: 3, payment: 1 }, next: { at: "13:00", serving: 2, payment: 1 } });
+      const nowSlot = planned.plan.slots.find((slot: { current: boolean }) => slot.current);
+      expect(nowSlot).toMatchObject({ serving: 3, payment: 1 });
+      expect(planned.plan).toMatchObject({ isToday: true, needed: { now: true, serving: nowSlot.suggestedServing, payment: nowSlot.suggestedPayment } });
 
       // Times relative to the paused clock keep the register busy: it is never idle for 3 minutes.
       const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000);
@@ -643,7 +651,11 @@ test.describe.serial("live cafeteria journey", () => {
         await page.screenshot({ path: testInfo.outputPath("staff-long-wait.png"), fullPage: true });
         await signIn(alertContext, ADMIN, "admin");
         await page.goto(surfaces.admin);
-        await expect(longWait).toContainText("Add staff to that station in the shift plan.");
+        const todo = page.getByRole("list", { name: "What to do now" });
+        await expect(todo).toContainText("Long wait: about");
+        await expect(todo).toContainText("Send one more person to the");
+        await expect(page.getByRole("heading", { name: /^Staff needed/ })).toBeVisible();
+        await expect(page.locator("section").filter({ has: page.getByText("Staff needed", { exact: true }) }).locator("strong").first()).toHaveText(/^\d+ \/ \d+$/);
         await hideDevOverlay(page);
         await page.screenshot({ path: testInfo.outputPath("admin-long-wait.png"), fullPage: true });
       } finally {

@@ -23,6 +23,7 @@ Every app requires a Google sign-in. Hardware is needed for live door entries, b
 - [Simulation mode](#simulation-mode)
 - [Configuration](#configuration)
 - [Register payments](#register-payments)
+- [What the apps tell people to do](#what-the-apps-tell-people-to-do)
 - [Shift plan](#shift-plan)
 - [Production run](#production-run)
 - [Live data flow](#live-data-flow)
@@ -153,6 +154,10 @@ Default development settings work without an `.env` file. For custom settings, c
 ## Register payments
 
 The cafeteria has one register. Staff press **Payment done** in the staff console each time a customer pays; for a group paying together, set the party size first (it returns to 1 after each press, up to `MAX_PARTY_SIZE`). Each press carries an event id, so a retried request is counted once. **Undo last payment** removes your own latest payment within two minutes. The console also shows the estimated wait for someone entering now, people served today, and the last payment time. While that estimate is at or above the profile's long wait alert (10 minutes by default), a red long wait alert appears above the register; it clears by itself once the estimate drops. How payments check the estimate is described in [Wait model](#wait-model).
+
+## What the apps tell people to do
+
+The admin dashboard opens with **Right now**: the staffing in force, the next change of the day's plan, and short actions computed from the estimate and the plan. It says when a staffing change is under 15 minutes away (for example "At 12:00, in 8 min: Serving counter 2 to 4, Payment 1 to 2"), where to send one more person when the estimate reaches the long wait alert (the station whose step passes the fewest people with the staff now), when 20% more people than expected have come in so far, when the line runs at least 15% slower than usual, and when far fewer entries than expected arrive, which usually means the door counter is not reporting. With none of these it says everything is on plan. Below the numbers, **Today's plan** lists each half-hour with the people at the counter and the register, the expected and actual entries, and the wait 90% of customers should stay under; the current half-hour is highlighted. The staff console shows the staffing now, the next change, upcoming changes, and the long wait alert.
 
 ## Shift plan
 

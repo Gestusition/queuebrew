@@ -1,4 +1,5 @@
 import type { StationId } from "@queuebrew/shared/cafeteria";
+import type { Action, TodayPlan } from "@queuebrew/shared/today";
 
 export type HeatCell = { day: string; hour: number; entries: number };
 export type Estimate = {
@@ -19,6 +20,8 @@ export type Estimate = {
   staff: Record<StationId, number>;
   staffSource: "manual" | "auto" | "usual";
   outOfRange: string[];
+  plan: TodayPlan;
+  actions: Action[];
 };
 export type Dashboard = {
   hasData: boolean;

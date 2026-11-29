@@ -7,6 +7,7 @@ import { AppHeader } from "./AppHeader";
 import { AccountMenu } from "./auth";
 import { useAppConfig } from "./cafeteria";
 import styles from "./staff.module.css";
+import { type Action, ActionList, StaffingLine, type TodayPlan } from "./today";
 
 type Today = {
   payments: number;
@@ -15,6 +16,8 @@ type Today = {
   waitMinutes: number | null;
   waitAlertMinutes: number;
   longWait: boolean;
+  plan: TodayPlan;
+  actions: Action[];
   undoAvailable: boolean;
   maxPartySize: number;
   mode: "live" | "simulation";
@@ -114,6 +117,10 @@ export function StaffConsole({ backHref, headerActions }: { backHref?: string; h
                 <span>Someone entering now is estimated to queue at least {today.waitAlertMinutes} minutes. Ask an admin to add staff in the shift plan.</span>
               </div>
             )}
+            <section className={styles.today} aria-label="Staffing today">
+              <StaffingLine plan={today.plan} profile={config?.profile ?? null} />
+              <ActionList actions={today.actions.filter((action) => action.kind === "change")} profile={config?.profile ?? null} />
+            </section>
             <section className={styles.panel} aria-labelledby="register-heading">
               <h2 id="register-heading">Register</h2>
               <div className={styles.party}>

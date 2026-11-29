@@ -31,6 +31,7 @@ QueueBrew is a cafeteria queue project. Two HC-SR04 sensors and an Arduino Nano 
 | `services/backend/shifts.py`, `services/backend/staffing.py` | Shift plan routes; stored plans per data mode and the automatic plan (staff needed per half-hour from expected customers) |
 | `services/backend/wait_model.py`, `services/backend/wait_model.joblib` | Industrial Engineering wait model: fluid queue features and the trained gradient boosting file |
 | `services/backend/pace.py` | Today's line pace fitted to Payment done presses, with the pay ratio from earlier days |
+| `services/backend/overview.py`, `packages/shared/src/today.tsx` | Today's plan at a glance and the actions it calls for, shown on the dashboard and the staff console |
 | `services/backend/model.py` | Live wait estimate (pace-calibrated when presses allow), the long wait flag, and the register check with and without pace |
 | `services/backend/database.py`, `services/backend/migrations/` | SQLite connection and schema migrations |
 | `hardware/arduino/queuebrew_counter/` | Two-sensor directional counter firmware; settings in `config.h` |

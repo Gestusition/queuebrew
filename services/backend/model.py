@@ -20,6 +20,7 @@ import wait_model
 from cafeteria import get_profile
 from config import HISTORY_DAYS
 from database import connection
+from overview import plan_overview
 from payments import matched_waits
 from shifts import day_start, staff_now
 from staffing import resolved_plan
@@ -110,7 +111,12 @@ def todays_pace(key: tuple, fit_args: tuple) -> float | None:
 
 
 def current_estimate(now: datetime | None = None) -> dict:
-    """Entry counts for today and the queueing estimate for someone entering at `now`."""
+    """Entry counts for today, the queueing estimate for someone entering at `now`, today's plan, and actions."""
+    result, context = estimate_now(now)
+    return {**result, **plan_overview(**context, estimate=result)}
+
+
+def estimate_now(now: datetime | None) -> tuple[dict, dict]:
     profile = get_profile()
     zone = profile.zone
     mode = datamode.current_mode()
@@ -143,8 +149,17 @@ def current_estimate(now: datetime | None = None) -> dict:
         "staffSource": plan_source,
         "outOfRange": [],
     }
+    context = {
+        "profile": profile,
+        "mode": mode,
+        "today": today,
+        "rows": rows,
+        "source": plan_source,
+        "entry_minutes": minutes,
+        "now_minute": now_minute,
+    }
     if not OPEN_MINUTE <= now_minute < CLOSE_MINUTE:
-        return {**result, "status": "closed", "message": CLOSED_MESSAGE}
+        return {**result, "status": "closed", "message": CLOSED_MESSAGE}, context
     means = profile.service_seconds()
     ratio = ratio_before(daily_totals(mode, zone, today), today)
     if ratio is None:
@@ -163,9 +178,9 @@ def current_estimate(now: datetime | None = None) -> dict:
     try:
         estimate = wait_model.estimate(now_minute, minutes, sched, means)
     except ModelLoadError as error:
-        return {**result, "status": "unavailable", "message": str(error)}
+        return {**result, "status": "unavailable", "message": str(error)}, context
     # The staff and admin pages show a long wait alert while the estimate is at or above the threshold.
-    return {**result, **estimate, "longWait": estimate["waitMinutes"] >= profile.waitAlertMinutes}
+    return {**result, **estimate, "longWait": estimate["waitMinutes"] >= profile.waitAlertMinutes}, context
 
 
 def day_estimates(

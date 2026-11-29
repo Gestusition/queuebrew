@@ -21,7 +21,6 @@ MODEL_PATH = Path(__file__).with_name("wait_model.joblib")
 # The trained service window, in minutes after local midnight. Estimates outside it are refused.
 OPEN_MINUTE, CLOSE_MINUTE = 690, 900
 STATIONS = ("soup", "main", "payment")
-STATION_LABELS = {"soup": "soup and rice", "main": "main dish", "payment": "payment"}
 # Held-out simulated days, gradient boosting, one row per customer (IE outputs/metrics_overall.csv).
 SIMULATION_MAE_MINUTES = 0.503
 FLUID_STEP_MINUTES = 0.1
@@ -59,18 +58,52 @@ def load_model() -> dict:
         return bundle
 
 
-def schedule(rows: list[dict], usual_staff: list[int]) -> dict[int, list[tuple[float, float, int]]]:
-    """Staffing -> {station index: [(start, end, staff)]} in minutes after 11:30.
+def split_serving(staff: int, soup_seconds: float, main_seconds: float) -> tuple[float, float]:
+    """How the serving counter's staff share soup and rice and the main dish, as the model needs them.
 
-    Each station starts with its usual staff all day; shift plan rows override their own times.
+    Each extra person goes where the counter is slowest, as the IE plans do (2: one each,
+    3: a second at the main dish, 4: two each). One person alone does both steps for each
+    customer in turn, which is the same throughput as sharing their time in proportion.
     """
-    result: dict[int, list[tuple[float, float, int]]] = {
-        index: [(-OPEN_MINUTE, 24 * 60 - OPEN_MINUTE, int(staff))] for index, staff in enumerate(usual_staff)
-    }
+    if staff <= 1:
+        total = soup_seconds + main_seconds
+        return soup_seconds / total, main_seconds / total
+    soup, main = 1, 1
+    for _ in range(staff - 2):
+        if soup / soup_seconds <= main / main_seconds:
+            soup += 1
+        else:
+            main += 1
+    return soup, main
+
+
+def schedule(rows: list[dict], usual_staff: dict[str, int], mean_service_seconds: list[float]) -> dict:
+    """Staffing -> {model station index: [(start, end, staff)]} in minutes after 11:30.
+
+    `usual_staff` and the shift plan `rows` count people at the serving counter and the register;
+    the counter's staff are split between soup and rice and the main dish. Each station starts
+    with its usual staff all day, and plan rows override their own times.
+    """
+    soup_seconds, main_seconds = mean_service_seconds[0], mean_service_seconds[1]
+    result: dict[int, list[tuple[float, float, float]]] = {0: [], 1: [], 2: []}
+
+    def add(station: str, start: float, end: float, staff: int) -> None:
+        if station == "serving":
+            soup, main = split_serving(staff, soup_seconds, main_seconds)
+            result[0].append((start, end, soup))
+            result[1].append((start, end, main))
+        else:
+            result[2].append((start, end, staff))
+
+    for station, staff in usual_staff.items():
+        add(station, -OPEN_MINUTE, 24 * 60 - OPEN_MINUTE, int(staff))
     for row in rows:
-        start = clock_minutes(row["start"]) - OPEN_MINUTE
-        end = clock_minutes(row["end"]) - OPEN_MINUTE
-        result.setdefault(STATIONS.index(row["station"]), []).append((start, end, int(row["staff"])))
+        add(
+            row["station"],
+            clock_minutes(row["start"]) - OPEN_MINUTE,
+            clock_minutes(row["end"]) - OPEN_MINUTE,
+            int(row["staff"]),
+        )
     return result
 
 
@@ -79,7 +112,7 @@ def clock_minutes(value: str) -> float:
     return int(hours) * 60 + int(minutes)
 
 
-def staff_at(sched: dict, station: int, minute: float) -> int:
+def staff_at(sched: dict, station: int, minute: float) -> float:
     for start, end, staff in reversed(sched.get(station, [])):
         if start <= minute < end:
             return staff
@@ -122,9 +155,10 @@ def feature_rows(entries: np.ndarray, sched: dict, mean_service_minutes: np.ndar
                 "entries_last_15": int(index - np.searchsorted(entries[:index], minute - 15)),
                 "entries_last_30": int(index - np.searchsorted(entries[:index], minute - 30)),
                 "entries_since_open": index,
-                "soup_servers": staff_at(sched, 0, minute),
-                "main_servers": staff_at(sched, 1, minute),
-                "payment_servers": staff_at(sched, 2, minute),
+                # One person sharing two steps counts as one at each for the learned correction.
+                "soup_servers": max(1, int(staff_at(sched, 0, minute))),
+                "main_servers": max(1, int(staff_at(sched, 1, minute))),
+                "payment_servers": max(1, int(staff_at(sched, 2, minute))),
                 "fluid_wait": float(fluid[index]),
             }
         )
@@ -157,12 +191,10 @@ def range_notes(row: dict) -> list[str]:
             notes.append(f"{label} ({row[name]:.0f}) is above anything simulated for this half-hour.")
         elif row[name] > limits[f"{name}_p99"]:
             notes.append(f"{label} ({row[name]:.0f}) is above the 99th percentile simulated for this half-hour.")
-    # The trained file calls the staff at a station its servers.
+    # The trained file calls the staff of each step its servers.
     seen = bounds["servers_by_half_hour"][half_hour]
-    for station in STATIONS:
-        staff = row[f"{station}_servers"]
-        if staff not in seen[station]:
-            notes.append(f"{staff} staff at {STATION_LABELS[station]} were never simulated in this half-hour.")
+    if any(row[f"{station}_servers"] not in seen[station] for station in STATIONS):
+        notes.append("This staffing was never simulated in this half-hour.")
     return notes
 
 
@@ -175,7 +207,6 @@ def estimate(now_minute: float, entry_minutes: list[float], sched: dict, mean_se
     return {
         "waitMinutes": round(float(predict_rows([row])[0]), 1),
         "fluidWaitMinutes": round(row["fluid_wait"], 1),
-        "staff": {station: row[f"{station}_servers"] for station in STATIONS},
         "outOfRange": range_notes(row),
     }
 
@@ -186,11 +217,3 @@ def estimates_for_entries(entry_minutes: list[float], sched: dict, mean_service_
     if not len(entries):
         return np.array([])
     return predict_rows(feature_rows(entries, sched, np.array(mean_service_seconds, dtype=float) / 60))
-
-
-def capacity_per_minute(sched: dict, mean_service_seconds: list[float], minute: float) -> float:
-    """People per minute the slowest station can pass at `minute` (minutes after midnight)."""
-    return min(
-        staff_at(sched, index, minute - OPEN_MINUTE) * 60 / seconds
-        for index, seconds in enumerate(mean_service_seconds)
-    )

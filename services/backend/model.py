@@ -21,8 +21,8 @@ from cafeteria import get_profile
 from config import HISTORY_DAYS
 from database import connection
 from payments import matched_waits
-from shifts import day_start, rows_for
-from wait_model import CLOSE_MINUTE, OPEN_MINUTE, STATIONS, ModelLoadError
+from shifts import day_start, rows_for, staff_now
+from wait_model import CLOSE_MINUTE, OPEN_MINUTE, ModelLoadError
 
 CLOSED_MESSAGE = "Estimates cover 11:30 to 15:00, the service hours the model was trained on."
 NO_RATIO = "Pace calibration starts once an earlier service day has at least 20 Payment done presses."
@@ -122,7 +122,7 @@ def current_estimate(now: datetime | None = None) -> dict:
     minutes = [local_minutes(moment, zone) for moment in entries]
     paid_minutes = [local_minutes(moment, zone) for moment in paid]
     now_minute = local_minutes(now, zone)
-    sched = wait_model.schedule(rows, profile.usual_staff())
+    sched = wait_model.schedule(rows, profile.usual_staff(), profile.service_seconds())
     result = {
         "status": "ready",
         "message": None,
@@ -138,10 +138,7 @@ def current_estimate(now: datetime | None = None) -> dict:
         "paceFactor": None,
         "payRatio": None,
         "paceNote": None,
-        "staff": {
-            station: wait_model.staff_at(sched, index, now_minute - OPEN_MINUTE)
-            for index, station in enumerate(STATIONS)
-        },
+        "staff": staff_now(rows, profile.usual_staff(), now_minute),
         "outOfRange": [],
     }
     if not OPEN_MINUTE <= now_minute < CLOSE_MINUTE:
@@ -151,7 +148,7 @@ def current_estimate(now: datetime | None = None) -> dict:
     if ratio is None:
         result["paceNote"] = NO_RATIO
     else:
-        key = (mode, today, len(minutes), len(paid_minutes), str(rows), tuple(means), tuple(profile.usual_staff()))
+        key = (mode, today, len(minutes), len(paid_minutes), str(rows), tuple(means), str(profile.usual_staff()))
         factor = todays_pace(
             (*key, round(ratio, 3), int(now_minute // 2)), (minutes, paid_minutes, sched, means, now_minute, ratio)
         )
@@ -238,12 +235,12 @@ def field_check() -> dict:
         minutes = [local_minutes(moment, zone) for moment in entries]
         paid_minutes = [local_minutes(moment, zone) for moment in paid]
         ratio = ratio_before(totals, day)
-        key = (mode, day, len(minutes), len(paid_minutes), str(rows), tuple(means), tuple(usual), ratio)
+        key = (mode, day, len(minutes), len(paid_minutes), str(rows), tuple(means), str(usual), ratio)
         with _lock:
             cached = _day_cache.get(key)
         try:
             plain, calibrated = cached or day_estimates(
-                minutes, paid_minutes, wait_model.schedule(rows, usual), means, ratio
+                minutes, paid_minutes, wait_model.schedule(rows, usual, means), means, ratio
             )
         except ModelLoadError as error:
             model_error = str(error)

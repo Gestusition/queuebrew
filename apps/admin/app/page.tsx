@@ -45,7 +45,7 @@ const EMPTY_ESTIMATE: Estimate = {
   paceFactor: null,
   payRatio: null,
   paceNote: null,
-  staff: { soup: 1, main: 1, payment: 1 },
+  staff: { serving: 2, payment: 1 },
   outOfRange: [],
 };
 const EMPTY_DASHBOARD: Dashboard = {
@@ -275,7 +275,7 @@ function EstimateNotes({ estimate }: { estimate: Estimate }) {
   );
 }
 
-function ModelView({ data, check, profile }: { data: Dashboard; check: ModelCheck | null; profile: CafeteriaProfile }) {
+function ModelView({ data, check }: { data: Dashboard; check: ModelCheck | null }) {
   const estimate = data.estimate;
   const overall = check?.overall;
   return (
@@ -289,40 +289,20 @@ function ModelView({ data, check, profile }: { data: Dashboard; check: ModelChec
         <StatCard label="Matched payments" value={overall ? overall.count : null} note={`Register payments matched to door entries in the last ${check?.historyDays ?? 30} days`} />
       </div>
       <EstimateNotes estimate={estimate} />
-      <div className={styles.dashboardGrid}>
-        <section className={styles.analyticsSurface}>
-          <div className={styles.surfaceHeading}><h2>How the estimate works</h2><span>Industrial Engineering model</span></div>
-          <div className={styles.analyticsInset + " " + styles.infoInset}>
-            <strong>{estimate.method === "calibrated" ? `Door entries, the shift plan, and today's pace (${estimate.paceFactor?.toFixed(2)}x)` : "Door entries and the shift plan"}</strong>
-            <p>
-              Today&apos;s door entries pass through {profile.stations.map((station) => station.name.toLowerCase()).join(", ")} at
-              the number of staff divided by the mean service time. Gradient boosting trained on the Industrial Engineering simulation corrects
-              that fluid estimate; on held-out simulated days its mean absolute error is {(check?.simulationMaeMinutes ?? 0.5).toFixed(2)} minutes.
-              Payment done presses then show how fast the line really moves today, and the service times are scaled to that pace,
-              allowing for presses that are missed and people who enter without queueing (pay ratio {estimate.payRatio === null ? "not known yet" : estimate.payRatio.toFixed(2)}).
-              {estimate.paceNote ? ` ${estimate.paceNote}` : ""}
-            </p>
-          </div>
-        </section>
-        <section className={styles.analyticsSurface}>
-          <div className={styles.surfaceHeading}><h2>Register check</h2><span>{check?.mode === "simulation" ? "Simulation payments" : "Payment done presses"}</span></div>
-          <div className={styles.analyticsInset + " " + styles.infoInset}>
-            <strong>
-              {check?.modelError
-                ? "Model unavailable"
-                : overall?.calibratedMaeMinutes !== null && overall?.calibratedMaeMinutes !== undefined
-                  ? `${overall.calibratedMaeMinutes.toFixed(1)} min error with pace, ${overall.maeMinutes?.toFixed(1)} min without`
-                  : "Waiting for register payments"}
-            </strong>
-            <p>
-              {check?.modelError ?? `Each payment is matched first in, first out to a door entry of the same day, skipping unpaid entries
-              once the register has been idle for 3 minutes. The measured wait is entry to payment minus
-              ${(check?.serviceMinutes ?? 0.8).toFixed(1)} minutes of service. Missed presses and people who enter without queueing also
-              distort these measured waits, so stopwatch pairs remain the reference for field accuracy.`}
-            </p>
-          </div>
-        </section>
-      </div>
+      {estimate.paceNote && <p className={styles.emptyHint}>{estimate.paceNote}</p>}
+      <section className={styles.analyticsSurface}>
+        <div className={styles.surfaceHeading}><h2>Register check</h2><span>{check?.mode === "simulation" ? "Simulation payments" : "Payment done presses"}</span></div>
+        <div className={styles.analyticsInset + " " + styles.alertInset}>
+          <strong>
+            {check?.modelError
+              ? check.modelError
+              : overall?.calibratedMaeMinutes !== null && overall?.calibratedMaeMinutes !== undefined
+                ? `${overall.calibratedMaeMinutes.toFixed(1)} min error with pace, ${overall.maeMinutes?.toFixed(1)} min without`
+                : "Waiting for register payments"}
+          </strong>
+          <p>Pay ratio from earlier days: {check?.payRatio === null || check?.payRatio === undefined ? "not known yet" : check.payRatio.toFixed(2)}.</p>
+        </div>
+      </section>
       <section className={styles.analyticsSurface + " " + styles.planPanel}>
         <div className={styles.surfaceHeading}><h2>Register check by half-hour</h2><span>Last {check?.historyDays ?? 30} days, {check?.days ?? 0} service days</span></div>
         <div className={styles.analyticsInset + " " + styles.planInset}>
@@ -464,7 +444,7 @@ function AdminDashboard() {
                 note={`Estimated queueing time for someone entering now, service excluded${estimate.method === "calibrated" ? ", at today's line pace" : ""}`} />
               <StatCard label="Entries today" value={data.hasData ? estimate.entriesToday : null} note="People counted entering through the door today" />
               <StatCard label="Entries, last 15 min" value={data.hasData ? estimate.entriesLast15 : null} note="People counted entering in the last 15 minutes" />
-              <StatCard label="Staff now" value={`${estimate.staff.soup} / ${estimate.staff.main} / ${estimate.staff.payment}`}
+              <StatCard label="Staff now" value={`${estimate.staff.serving} / ${estimate.staff.payment}`}
                 note={`Staff serving at each station from today's shift plan: ${stationOrder}`} />
             </div>
             <LongWaitAlert estimate={estimate} />
@@ -491,7 +471,7 @@ function AdminDashboard() {
           </section>
         )}
 
-        {view === "model" && profile && <ModelView data={data} check={check} profile={profile} />}
+        {view === "model" && profile && <ModelView data={data} check={check} />}
 
         {view === "shifts" && profile && <ShiftPlanEditor profile={profile} />}
 

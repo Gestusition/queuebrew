@@ -13,11 +13,19 @@ PROFILE = json.loads(
 )
 # Monday 2026-11-16 in Istanbul (UTC+3): service runs 11:30-15:00 local, 08:30-12:00 UTC.
 MONDAY_OPEN = datetime(2026, 11, 16, 8, 0, tzinfo=UTC)
-# The recommended IE plan S4: main dish +1 12:00-13:00, soup and payment +1 12:00-12:30.
+# The recommended IE plan S4 at one serving counter: 4 people 12:00-12:30 (two at soup and rice,
+# two at the main dish), 3 people 12:30-13:00 (the extra one at the main dish), a second cashier
+# 12:00-12:30.
 PLAN_S4 = [
-    {"station": "soup", "start": "12:00", "end": "12:30", "staff": 2},
-    {"station": "main", "start": "12:00", "end": "13:00", "staff": 2},
+    {"station": "serving", "start": "12:00", "end": "12:30", "staff": 4},
+    {"station": "serving", "start": "12:30", "end": "13:00", "staff": 3},
     {"station": "payment", "start": "12:00", "end": "12:30", "staff": 2},
+]
+# The layout before the serving counter: three separate stations.
+THREE_STATIONS = [
+    {"id": "soup", "name": "Soup and rice", "serviceSeconds": 14.82, "serviceSdSeconds": 2.69, "staff": 1},
+    {"id": "main", "name": "Main dish", "serviceSeconds": 19.26, "serviceSdSeconds": 4.0, "staff": 1},
+    {"id": "payment", "name": "Payment", "serviceSeconds": 13.62, "serviceSdSeconds": 6.85, "staff": 1},
 ]
 
 
@@ -73,20 +81,30 @@ class VirtualCircuitTest(unittest.TestCase):
         circuit = VirtualCircuit(quiet_sensors(PROFILE), seed=1)
         circuit.reset(MONDAY_OPEN)
         circuit.set_plan(PLAN_S4)
-        self.assertEqual([station.staff for station in circuit.stations], [1, 1, 1])
+        self.assertEqual([step.staff for step in circuit.steps], [1, 1, 1])
         circuit.advance(MONDAY_OPEN + timedelta(hours=1, minutes=15))  # 12:15 local
-        self.assertEqual([station.staff for station in circuit.stations], [2, 2, 2])
+        self.assertEqual([step.staff for step in circuit.steps], [2, 2, 2])
         circuit.advance(MONDAY_OPEN + timedelta(hours=1, minutes=45))  # 12:45 local
-        self.assertEqual([station.staff for station in circuit.stations], [1, 2, 1])
+        self.assertEqual([step.staff for step in circuit.steps], [1, 2, 1])
         circuit.advance(MONDAY_OPEN + timedelta(hours=2, minutes=15))  # 13:15 local
-        self.assertEqual([station.staff for station in circuit.stations], [1, 1, 1])
+        self.assertEqual([step.staff for step in circuit.steps], [1, 1, 1])
 
     def test_a_plan_saved_mid_day_takes_effect_at_once(self):
         circuit = VirtualCircuit(quiet_sensors(PROFILE), seed=1)
         circuit.reset(MONDAY_OPEN)
         circuit.advance(MONDAY_OPEN + timedelta(hours=1, minutes=10))
-        circuit.set_plan([{"station": "main", "start": "11:00", "end": "14:00", "staff": 3}])
-        self.assertEqual(circuit.stations[1].staff, 3)
+        circuit.set_plan([{"station": "serving", "start": "11:00", "end": "14:00", "staff": 5}])
+        self.assertEqual([step.staff for step in circuit.steps[:2]], [2, 3])
+
+    def test_a_lone_counter_worker_serves_both_steps_in_turn(self):
+        def mean_wait(serving: int) -> float:
+            profile = quiet_sensors(PROFILE)
+            profile["stations"] = [{**profile["stations"][0], "staff": serving}, profile["stations"][1]]
+            circuit, entries = run_day(profile, seed=4)
+            return mean_line_wait(entries, circuit.take_payments())
+
+        # One person doing soup and the main dish for each customer is far slower than two.
+        self.assertGreater(mean_wait(1), 2 * mean_wait(2))
 
     def test_weekend_has_no_customers(self):
         saturday = datetime(2026, 11, 21, 8, 0, tzinfo=UTC)
@@ -165,13 +183,9 @@ class SimulationBridgeTest(unittest.TestCase):
 class SimulationStartupTest(unittest.TestCase):
     def test_an_outdated_profile_is_refused_without_changing_the_circuit(self):
         circuit = VirtualCircuit(quiet_sensors(PROFILE), seed=1)
-        outdated = {**PROFILE, "stations": [
-            {key: value for key, value in station.items() if key not in ("serviceSdSeconds", "staff")}
-            for station in PROFILE["stations"]
-        ]}
         with self.assertRaises(ProfileError):
-            circuit.apply_profile(outdated)
-        self.assertEqual([station.service_sd_seconds for station in circuit.stations], [2.69, 4.0, 6.85])
+            circuit.apply_profile({**PROFILE, "stations": THREE_STATIONS})
+        self.assertEqual([step.service_sd_seconds for step in circuit.steps], [2.69, 4.0, 6.85])
         with self.assertRaises(ProfileError):
             VirtualCircuit({key: value for key, value in PROFILE.items() if key != "dailyCustomers"})
 
@@ -181,8 +195,7 @@ class SimulationStartupTest(unittest.TestCase):
         stop = Event()
         posted = []
         printed = []
-        outdated = {**PROFILE, "stations": [{"id": s["id"], "name": s["name"], "serviceSeconds": s["serviceSeconds"]}
-                                            for s in PROFILE["stations"]]}
+        outdated = {**PROFILE, "stations": THREE_STATIONS}
         responses = iter([
             {"profile": outdated},
             {"profile": quiet_sensors(PROFILE)},
@@ -199,7 +212,7 @@ class SimulationStartupTest(unittest.TestCase):
 
         with patch.object(bridge, "fetch_json", side_effect=fake_fetch),                 patch.object(bridge, "post_entries", side_effect=posted.append),                 patch.object(bridge, "post_payments"),                 patch("builtins.print", side_effect=lambda *args, **_: printed.append(" ".join(map(str, args)))),                 patch.object(stop, "wait", return_value=False):
             bridge.run_simulation(stop, poll_seconds=0)
-        self.assertTrue(any("Waiting for the API to finish starting" in line and "serviceSdSeconds" in line for line in printed))
+        self.assertTrue(any("Waiting for the API to finish starting" in line for line in printed))
         self.assertEqual(len(posted), 1, "the circuit runs once the current profile arrives")
 
     def test_a_dropped_connection_while_the_api_starts_is_retried(self):

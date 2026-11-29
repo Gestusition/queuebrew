@@ -78,7 +78,7 @@ test.describe.serial("live cafeteria journey", () => {
     expect(await (await request.get(`${apiURL}/api/health`)).json()).toEqual({ status: "ok" });
     const config = await (await request.get(`${apiURL}/api/config`)).json();
     expect(config.mode).toBe("live");
-    expect(config.profile.stations.map((station: { id: string }) => station.id), "the wait model's three stations").toEqual(["soup", "main", "payment"]);
+    expect(config.profile.stations.map((station: { id: string; staff: number }) => [station.id, station.staff]), "one serving counter and the register").toEqual([["serving", 2], ["payment", 1]]);
     expect(config.profile).toMatchObject({ waitAlertMinutes: 10 });
     const session = await (await request.get(`${apiURL}/api/auth/session`)).json();
     expect(session).toMatchObject({ user: null, providers: { google: false, googleDevice: false } });
@@ -113,7 +113,7 @@ test.describe.serial("live cafeteria journey", () => {
       expect(initial).toMatchObject({ hasData: false, lastEntryAt: null, heatmap: [] });
       expect(initial.estimate, "no earlier day with payments: the plain model").toMatchObject({ method: "model", paceFactor: null, payRatio: null, paidToday: 0 });
       expect(initial.estimate).toMatchObject({
-        entriesToday: 0, entriesLast15: 0, staff: { soup: 1, main: 1, payment: 1 }, waitAlertMinutes: 10, longWait: false,
+        entriesToday: 0, entriesLast15: 0, staff: { serving: 2, payment: 1 }, waitAlertMinutes: 10, longWait: false,
       });
       expect(["ready", "closed"]).toContain(initial.estimate.status);
       expect((await student.get("/api/admin/model")).status()).toBe(403);
@@ -154,23 +154,23 @@ test.describe.serial("live cafeteria journey", () => {
         date: "2026-01-05", mode: "live", saved: false, rows: [], previous: null, maxStaff: 6,
       });
       const overlap = await admin.post("/api/admin/shift-plan", { data: { date: "2026-01-05", rows: [
-        { station: "main", start: "12:00", end: "13:00", staff: 2 },
-        { station: "main", start: "12:30", end: "13:30", staff: 3 },
+        { station: "serving", start: "12:00", end: "13:00", staff: 2 },
+        { station: "serving", start: "12:30", end: "13:30", staff: 3 },
       ] } });
       expect(overlap.status()).toBe(400);
-      expect(await overlap.text()).toContain("Shifts at the main station overlap");
+      expect(await overlap.text()).toContain("Shifts at the serving station overlap");
       for (const row of [
         { station: "grill", start: "12:00", end: "13:00", staff: 2 },
-        { station: "main", start: "13:00", end: "12:00", staff: 2 },
-        { station: "main", start: "12:00", end: "13:00", staff: 0 },
-        { station: "main", start: "12:00", end: "13:00", staff: 7 },
+        { station: "serving", start: "13:00", end: "12:00", staff: 2 },
+        { station: "serving", start: "12:00", end: "13:00", staff: 0 },
+        { station: "serving", start: "12:00", end: "13:00", staff: 7 },
       ]) {
         expect((await admin.post("/api/admin/shift-plan", { data: { date: "2026-01-05", rows: [row] } })).status(), JSON.stringify(row)).toBe(400);
       }
       expect((await student.post("/api/admin/shift-plan", { data: { date: "2026-01-05", rows: [] } })).status()).toBe(403);
       const plan = [
         { station: "payment", start: "12:00", end: "12:30", staff: 2 },
-        { station: "main", start: "12:00", end: "13:00", staff: 2 },
+        { station: "serving", start: "12:00", end: "13:00", staff: 2 },
       ];
       const saved = await (await admin.post("/api/admin/shift-plan", { data: { date: "2026-01-05", rows: plan } })).json();
       expect(saved).toMatchObject({ saved: true, updatedBy: ADMIN, rows: [plan[1], plan[0]] });
@@ -278,7 +278,7 @@ test.describe.serial("live cafeteria journey", () => {
       await expect(page.getByRole("heading", { name: "Entries by hour" })).toBeVisible();
       await expect(page.getByText("11:00", { exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Model" }).click();
-      await expect(page.getByRole("heading", { name: "How the estimate works" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Register check", exact: true })).toBeVisible();
       await expect(page.getByRole("cell", { name: "12:00" }), "demo register check by half-hour").toBeVisible();
       expect((await (await context.request.get(`${surfaces.admin}/api/admin/model`)).json()).overall.count, "demo data stays in the browser").toBe(0);
       await page.reload();
@@ -358,12 +358,13 @@ test.describe.serial("live cafeteria journey", () => {
       await expect(page.getByRole("heading", { name: "Cafeteria profile" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Simulation" })).toHaveCount(0);
       await page.getByRole("spinbutton", { name: /^Long wait alert/ }).fill("12");
-      await page.getByLabel("Station 2 name").fill("Main course");
+      await page.getByLabel("Step 2 name").fill("Main course");
       await page.getByRole("button", { name: "Save profile" }).click();
       await expect(page.getByText("Settings saved.", { exact: false })).toBeVisible();
       const saved = await (await context.request.get(`${surfaces.admin}/api/config`)).json();
       expect(saved.profile.waitAlertMinutes).toBe(12);
-      expect(saved.profile.stations[1]).toEqual({ id: "main", name: "Main course", serviceSeconds: 19.26, serviceSdSeconds: 4, staff: 1 });
+      expect(saved.profile.stations[0]).toMatchObject({ id: "serving", staff: 2 });
+      expect(saved.profile.stations[0].tasks[1]).toEqual({ id: "main", name: "Main course", seconds: 19.26, sdSeconds: 4 });
 
       await page.getByLabel("Closing time").fill("05:00");
       await page.getByRole("button", { name: "Save profile" }).click();
@@ -380,15 +381,15 @@ test.describe.serial("live cafeteria journey", () => {
       await expect(page.getByRole("heading", { name: "Shift plan", exact: true, level: 2 })).toBeVisible();
       await expect(page.getByText("Estimates use the usual staff of every station.", { exact: false })).toBeVisible();
       await page.getByRole("button", { name: "Add shift" }).click();
-      await page.getByRole("combobox", { name: "Station" }).selectOption("main");
+      await page.getByRole("combobox", { name: "Station" }).selectOption("serving");
       await page.getByLabel("From").fill("11:30");
       await page.getByLabel("To", { exact: true }).fill("13:00");
-      await page.getByLabel("Staff", { exact: true }).fill("2");
+      await page.getByLabel("Staff", { exact: true }).fill("3");
       await page.getByRole("button", { name: "Save shift plan" }).click();
       await expect(page.getByRole("status")).toContainText("Shift plan saved for");
       await expect(page.getByText(`Saved by ${ADMIN}`, { exact: false })).toBeVisible();
       const today = await (await context.request.get(`${surfaces.admin}/api/admin/shift-plan`)).json();
-      expect(today).toMatchObject({ saved: true, rows: [{ station: "main", start: "11:30", end: "13:00", staff: 2 }] });
+      expect(today).toMatchObject({ saved: true, rows: [{ station: "serving", start: "11:30", end: "13:00", staff: 3 }] });
       expect(today.date).toBe(today.today);
       await page.getByLabel("To", { exact: true }).fill("11:00");
       await page.getByRole("button", { name: "Save shift plan" }).click();
@@ -530,10 +531,10 @@ test.describe.serial("live cafeteria journey", () => {
 
       // The day's simulation plan reaches the circuit and stays out of the live plan of that date.
       const day = local.slice(0, 10);
-      const plan = [{ station: "main", start: "11:30", end: "13:00", staff: 2 }];
+      const plan = [{ station: "serving", start: "11:30", end: "13:00", staff: 3 }];
       expect((await admin.post("/api/admin/shift-plan", { data: { date: day, rows: plan } })).status()).toBe(200);
       expect((await (await request.get(`${apiURL}/api/simulation/clock`, { headers: SENSOR })).json()).shiftPlan).toEqual(plan);
-      expect((await (await admin.get("/api/dashboard")).json()).estimate.staff).toEqual({ soup: 1, main: 2, payment: 1 });
+      expect((await (await admin.get("/api/dashboard")).json()).estimate.staff).toEqual({ serving: 3, payment: 1 });
 
       // Times relative to the paused clock keep the register busy: it is never idle for 3 minutes.
       const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000);

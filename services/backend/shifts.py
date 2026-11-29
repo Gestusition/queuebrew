@@ -18,7 +18,6 @@ from cafeteria import CLOCK, get_profile, minutes_of
 from database import as_utc, connection, utc_now
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from wait_model import STATIONS
 
 router = APIRouter()
 MAX_STAFF = 6
@@ -26,7 +25,7 @@ MAX_STAFF = 6
 
 class ShiftRow(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    station: Literal["soup", "main", "payment"]
+    station: Literal["serving", "payment"]
     start: str
     end: str
     staff: int = Field(ge=1, le=MAX_STAFF, strict=True)
@@ -52,12 +51,12 @@ class ShiftPlanInput(BaseModel):
 
     @model_validator(mode="after")
     def no_overlap(self):
-        for station in STATIONS:
+        for station in ("serving", "payment"):
             rows = sorted((row for row in self.rows if row.station == station), key=lambda row: minutes_of(row.start))
             for previous, current in pairwise(rows):
                 if minutes_of(current.start) < minutes_of(previous.end):
                     raise ValueError(f"Shifts at the {station} station overlap")
-        self.rows = sorted(self.rows, key=lambda row: (STATIONS.index(row.station), minutes_of(row.start)))
+        self.rows = sorted(self.rows, key=lambda row: (row.station != "serving", minutes_of(row.start)))
         return self
 
 
@@ -69,6 +68,15 @@ def service_date(moment: dt.datetime | None = None) -> dt.date:
 def day_start(moment: dt.datetime) -> dt.datetime:
     """Local midnight of the service day containing `moment`. Entry counts restart there."""
     return moment.astimezone(get_profile().zone).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def staff_now(rows: list[dict], usual_staff: dict[str, int], minute: float) -> dict[str, int]:
+    """People at the serving counter and the register at `minute` (after local midnight)."""
+    staff = dict(usual_staff)
+    for row in rows:
+        if minutes_of(row["start"]) <= minute < minutes_of(row["end"]):
+            staff[row["station"]] = int(row["staff"])
+    return staff
 
 
 def rows_for(db, mode: str, day: dt.date) -> list[dict]:

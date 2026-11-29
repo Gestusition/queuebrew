@@ -12,33 +12,37 @@ The estimate is the total queueing time, in minutes, of a customer who enters th
 | --- | --- |
 | Clock | Server time, or the simulated clock in simulation mode. Only 11:30 to 15:00 is supported. |
 | Door entries today | `observations.arrivals` of the active source since local midnight. Exits are stored but not used. |
-| Shift plan | `shift_plans` for the local date and data mode, entered in **Admin → Shifts**. A station without a row keeps its usual staff from the profile (one per station by default). |
-| Mean service times | The three stations of the cafeteria profile. The defaults are the 27 Nov 2026 measurements. |
+| Shift plan | `shift_plans` for the local date and data mode, entered in **Admin → Shifts**. Rows count people at the serving counter and the register; without a row a station keeps its usual staff from the profile (2 and 1 by default). |
+| Mean service times | The three steps of the cafeteria profile: soup and rice and the main dish at the serving counter, and payment. The defaults are the 27 Nov 2026 measurements. |
 
-From these, `wait_model.py` computes the model features: minutes since 11:30, entries in the last 15 and 30 minutes, entries since 11:30, staff at each station now, and the fluid estimate. The fluid estimate passes the entries through the three stations in 0.1-minute steps at `staff / mean service time` and gives the extra time the new customer needs to get through. Gradient boosting (scikit-learn `HistGradientBoostingRegressor`, monotone constraints) corrects it. Changing a station's mean service time in the profile changes the fluid estimate; the learned correction was trained with the measured means.
+## How the estimate works
+
+The cafeteria has one serving counter, where usually two people serve soup, rice, the main dish, and sides, and one register. The model was built for three steps in a row, soup and rice, the main dish, and payment, each with its own staff. `wait_model.split_serving` turns the counter's staff into staff per step: each extra person goes to the slower step, as the IE plans do (2 people: one each; 3: a second at the main dish; 4: two each; 5: three at the main dish). One person alone serves each customer both steps in turn, which the fluid queue treats as sharing their time in proportion to the two service times; the learned correction then sees one person on each step. The virtual circuit splits the counter the same way.
+
+From these, `wait_model.py` computes the model features: minutes since 11:30, entries in the last 15 and 30 minutes, entries since 11:30, staff on each step now, and the fluid estimate. The fluid estimate passes the entries through the three steps in 0.1-minute steps of time at `staff / mean service time` and gives the extra time the new customer needs to get through. On held-out simulated days the corrected estimate has a mean absolute error of 0.50 minutes against the simulation. Gradient boosting (scikit-learn `HistGradientBoostingRegressor`, monotone constraints) corrects it. Changing a station's mean service time in the profile changes the fluid estimate; the learned correction was trained with the measured means.
 
 ## Measured and assumed inputs
 
 Sources are marked **M** for measured by the project team, **C** for information from the cafeteria manager, and **A** for a modelling assumption.
 
 - **M:** Service times on 27 Nov 2026, 11:30 to 15:00, phone stopwatch, 50 customers per station, whole seconds, from the start of serving until the customer takes the item. Soup 6.10 s (standard deviation 1.42), rice and pasta 8.72 s (2.28), main dish 19.26 s (4.00, wet and dry dishes pooled), payment 13.62 s (6.85). Soup and rice are served by one person, so that station is 14.82 s. One day and one menu.
-- **C:** Daily customers 500 Monday to Wednesday, 450 Thursday, 400 Friday, from kitchen production rather than a count at the line; arrival shares 100, 200, 100, 60, 30, and 10 per half-hour from 11:30 (the last covers 14:00 to 15:00); one person per station today (soup and rice, main dish, payment). From 14:00 to 15:00 the staff take their meal break and one person serves the few customers who come; tea breaks are before 11:30. Service runs 11:30 to 15:00.
+- **C:** Daily customers 500 Monday to Wednesday, 450 Thursday, 400 Friday, from kitchen production rather than a count at the line; arrival shares 100, 200, 100, 60, 30, and 10 per half-hour from 11:30 (the last covers 14:00 to 15:00); one serving counter with usually two people (one mostly on soup and rice, one on the main dish and sides) and one person at the register. The IE measurements and simulation treat side dishes as self-service; served at the counter they add time that the pace calibration picks up. From 14:00 to 15:00 the staff take their meal break and one person serves the few customers who come; tea breaks are before 11:30. Service runs 11:30 to 15:00.
 - **A:** A serial line with FIFO queues, no balking, staff who all work at the same speed, and no breaks; Poisson arrivals with a rate constant within each interval; an empty line at 11:30; a staff member who leaves finishes the current customer; everyone who enters goes to the line shortly after.
 
 ## Staffing scenarios
 
 Average day of 470 customers. S0 is from the Python replica; S1 to S5 are from the team's Arena runs.
 
-| Plan | Change from one staff member per station | Extra staff-minutes | Average wait (min) | Waiting over 5 min |
+| Plan | Change from two at the counter and one at the register | Extra staff-minutes | Average wait (min) | Waiting over 5 min |
 | --- | --- | --- | --- | --- |
 | S0 | none | 0 | 18.65 | 74.0% |
 | S1 | main dish +1, 12:00 to 13:00 | 60 | 8.11 | 59.6% |
 | S2 | S1 and soup +1, 12:00 to 12:30 | 90 | 5.91 | 48.3% |
 | S3 | S1 and a second helper at soup 12:00 to 12:30, then at payment 12:30 to 13:00 | 120 | 3.43 | 31.0% |
 | S4 (recommended) | S1 and soup +1 and payment +1, 12:00 to 12:30 | 120 | 1.52 | 4.8% |
-| S5 | all three stations +1, 12:00 to 13:00 | 180 | 1.24 | 2.7% |
+| S5 | all three steps +1, 12:00 to 13:00 | 180 | 1.24 | 2.7% |
 
-On 500-customer days S4 misses the 10% target; starting the main dish helper at 11:30 (150 staff-minutes) meets it. S4 entered in **Admin → Shifts** is three rows: main dish 12:00 to 13:00, soup and rice 12:00 to 12:30, and payment 12:00 to 12:30, each with 2 staff.
+On 500-customer days S4 misses the 10% target; starting the main dish helper at 11:30 (150 staff-minutes) meets it. S4 entered in **Admin → Shifts** is three rows: serving counter 4 from 12:00 to 12:30, serving counter 3 from 12:30 to 13:00, and payment 2 from 12:00 to 12:30.
 
 ## Accuracy and range
 

@@ -40,7 +40,7 @@ def warm_up_wait_model() -> None:
     try:
         model.current_estimate()
         profile = get_profile()
-        sched = wait_model.schedule([], profile.usual_staff())
+        sched = wait_model.schedule([], profile.usual_staff(), profile.service_seconds())
         wait_model.estimate(wait_model.OPEN_MINUTE, [], sched, profile.service_seconds())
     except wait_model.ModelLoadError as error:
         print(f"Wait estimates are unavailable: {error}", flush=True)

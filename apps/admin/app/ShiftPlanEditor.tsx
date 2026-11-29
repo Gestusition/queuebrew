@@ -65,8 +65,7 @@ export function ShiftPlanEditor({ profile }: { profile: CafeteriaProfile }) {
       </div>
       <div className={styles.inset}>
         <p className={styles.hint}>
-          Enter changes to the usual staff ({usual}) and when they apply, for example a second person at the main dish from 12:00 to 13:00.
-          A station without a row for some time keeps its usual staff.
+          Enter changes to the usual staff ({usual}) and when they apply. A station without a row keeps its usual staff.
           The model was simulated with at most two staff per station between 12:00 and 13:00; other staffing still gets an estimate with a range warning.
         </p>
         <div className={styles.fieldGrid}>
@@ -115,7 +114,8 @@ export function ShiftPlanEditor({ profile }: { profile: CafeteriaProfile }) {
         {!rows.length && <p className={styles.hint}>No changes: the usual staff serve all day.</p>}
         <div className={styles.saveRow}>
           <button type="button" className={styles.addButton} onClick={() => {
-            setRows((current) => [...current, { station: "main", start: "12:00", end: "13:00", staff: 2 }]);
+            const serving = profile.stations.find((station) => station.id === "serving");
+            setRows((current) => [...current, { station: "serving", start: "12:00", end: "13:00", staff: (serving?.staff ?? 2) + 1 }]);
             setStatus(null);
           }}><Plus size={15} aria-hidden="true" /> Add shift</button>
           {plan && !plan.saved && plan.previous && (

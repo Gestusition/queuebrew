@@ -4,17 +4,53 @@
   "openTime": "11:30",
   "closeTime": "15:00",
   "periods": [
-    { "label": "Opening", "startHour": 11, "endHour": 12 },
-    { "label": "Peak", "startHour": 12, "endHour": 13 },
-    { "label": "Late lunch", "startHour": 13, "endHour": 15 }
+    {
+      "label": "Opening",
+      "startHour": 11,
+      "endHour": 12
+    },
+    {
+      "label": "Peak",
+      "startHour": 12,
+      "endHour": 13
+    },
+    {
+      "label": "Late lunch",
+      "startHour": 13,
+      "endHour": 15
+    }
   ],
   "arrivalIntervals": [
-    { "start": "11:30", "end": "12:00", "weight": 100 },
-    { "start": "12:00", "end": "12:30", "weight": 200 },
-    { "start": "12:30", "end": "13:00", "weight": 100 },
-    { "start": "13:00", "end": "13:30", "weight": 60 },
-    { "start": "13:30", "end": "14:00", "weight": 30 },
-    { "start": "14:00", "end": "15:00", "weight": 10 }
+    {
+      "start": "11:30",
+      "end": "12:00",
+      "weight": 100
+    },
+    {
+      "start": "12:00",
+      "end": "12:30",
+      "weight": 200
+    },
+    {
+      "start": "12:30",
+      "end": "13:00",
+      "weight": 100
+    },
+    {
+      "start": "13:00",
+      "end": "13:30",
+      "weight": 60
+    },
+    {
+      "start": "13:30",
+      "end": "14:00",
+      "weight": 30
+    },
+    {
+      "start": "14:00",
+      "end": "15:00",
+      "weight": 10
+    }
   ],
   "dailyCustomers": {
     "monday": 500,
@@ -26,9 +62,38 @@
     "sunday": 0
   },
   "stations": [
-    { "id": "soup", "name": "Soup and rice", "serviceSeconds": 14.82, "serviceSdSeconds": 2.69, "staff": 1 },
-    { "id": "main", "name": "Main dish", "serviceSeconds": 19.26, "serviceSdSeconds": 4.0, "staff": 1 },
-    { "id": "payment", "name": "Payment", "serviceSeconds": 13.62, "serviceSdSeconds": 6.85, "staff": 1 }
+    {
+      "id": "serving",
+      "name": "Serving counter",
+      "staff": 2,
+      "tasks": [
+        {
+          "id": "soup",
+          "name": "Soup and rice",
+          "seconds": 14.82,
+          "sdSeconds": 2.69
+        },
+        {
+          "id": "main",
+          "name": "Main dish and sides",
+          "seconds": 19.26,
+          "sdSeconds": 4.0
+        }
+      ]
+    },
+    {
+      "id": "payment",
+      "name": "Payment",
+      "staff": 1,
+      "tasks": [
+        {
+          "id": "payment",
+          "name": "Payment",
+          "seconds": 13.62,
+          "sdSeconds": 6.85
+        }
+      ]
+    }
   ],
   "waitAlertMinutes": 10,
   "sensorMissRate": 0.01,

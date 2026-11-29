@@ -68,6 +68,17 @@ export function ProfileEditor({ profile, onSaved }: { profile: CafeteriaProfile;
     setStatus(null);
   }
 
+  function updateTask(stationIndex: number, taskIndex: number, patch: Partial<CafeteriaProfile["stations"][number]["tasks"][number]>) {
+    setDraft((current) => ({
+      ...current,
+      stations: current.stations.map((station, index) => index !== stationIndex ? station : {
+        ...station,
+        tasks: station.tasks.map((task, position) => position === taskIndex ? { ...task, ...patch } : task),
+      }),
+    }));
+    setStatus(null);
+  }
+
   function removeRow(key: "periods" | "arrivalIntervals", index: number) {
     setDraft((current) => ({ ...current, [key]: current[key].filter((_, rowIndex) => rowIndex !== index) }));
     setStatus(null);
@@ -161,18 +172,24 @@ export function ProfileEditor({ profile, onSaved }: { profile: CafeteriaProfile;
 
         <fieldset className={styles.group}>
           <legend>Service stations</legend>
-          <p className={styles.hint}>
-            Customers pass the stations in this order. Times are seconds per customer, measured on 27 Nov 2026 by default.
-            The wait estimate uses the means; the simulation also uses the standard deviations. Usual staff serve at the station
-            whenever the day&apos;s shift plan has no row for that time.
-          </p>
+          <p className={styles.hint}>Usual staff work whenever the day&apos;s shift plan has no row. Service times are seconds per customer for each step.</p>
           <div className={styles.table} role="group" aria-label="Service stations">
             {draft.stations.map((station, index) => (
-              <div className={styles.tableRow + " " + styles.stationRow} key={station.id}>
-                <TextField label={`Station ${index + 1} name`} value={station.name} onChange={(value) => updateRow("stations", index, { name: value })} />
-                <NumberField label="Mean service" value={station.serviceSeconds} min={1} step={0.01} suffix="s" onChange={(value) => updateRow("stations", index, { serviceSeconds: value })} />
-                <NumberField label="Standard deviation" value={station.serviceSdSeconds} min={0} step={0.01} suffix="s" onChange={(value) => updateRow("stations", index, { serviceSdSeconds: value })} />
-                <NumberField label={`Usual staff at station ${index + 1}`} value={station.staff} min={1} max={6} onChange={(value) => updateRow("stations", index, { staff: value })} />
+              <div className={styles.stationBlock} key={station.id}>
+                <div className={styles.tableRow + " " + styles.stationRow}>
+                  <TextField label={`Station ${index + 1} name`} value={station.name} onChange={(value) => updateRow("stations", index, { name: value })} />
+                  <NumberField label={`Usual staff at station ${index + 1}`} value={station.staff} min={1} max={6} onChange={(value) => updateRow("stations", index, { staff: value })} />
+                </div>
+                {station.tasks.map((task, position) => {
+                  const step = draft.stations.slice(0, index).reduce((count, item) => count + item.tasks.length, 0) + position + 1;
+                  return (
+                    <div className={styles.tableRow + " " + styles.taskRow} key={task.id}>
+                      <TextField label={`Step ${step} name`} value={task.name} onChange={(value) => updateTask(index, position, { name: value })} />
+                      <NumberField label={`Step ${step} mean service`} value={task.seconds} min={1} step={0.01} suffix="s" onChange={(value) => updateTask(index, position, { seconds: value })} />
+                      <NumberField label={`Step ${step} standard deviation`} value={task.sdSeconds} min={0} step={0.01} suffix="s" onChange={(value) => updateTask(index, position, { sdSeconds: value })} />
+                    </div>
+                  );
+                })}
               </div>
             ))}
           </div>

@@ -2,14 +2,18 @@
 
 It stands in for the Arduino and the door counter. Customers arrive with a time-varying
 Poisson process shaped by the cafeteria profile, and the door sensor reports each entry, with
-configurable missed and double counts. Everyone who enters joins the serving line (soup and
-rice, main dish, payment), as the wait model assumes. When a customer leaves the register,
-the circuit records a payment, as staff would with "Payment done"; payments are not affected
-by the sensor error rates. Exits through the door are not simulated: the wait model does not
-use them. Station service times are gamma distributed with the profile's measured mean and
-standard deviation. Each station has its usual staff from the profile, except where the
-simulated day's shift plan says otherwise; a staff member who goes off shift finishes the
-current customer.
+configurable missed and double counts. Everyone who enters joins the line, as the wait model
+assumes: the serving counter (soup and rice, then the main dish and sides) and the register.
+When a customer leaves the register, the circuit records a payment, as staff would with
+"Payment done"; payments are not affected by the sensor error rates. Exits through the door are
+not simulated: the wait model does not use them.
+
+Each step's service time is gamma distributed with the profile's measured mean and standard
+deviation. The serving counter and the register have their usual staff from the profile,
+except where the simulated day's shift plan says otherwise; a staff member who goes off shift
+finishes the current customer. The counter's staff are split between soup and rice and the
+main dish the way the API's wait model splits them; one person alone serves each customer both
+steps in turn.
 """
 
 import heapq
@@ -32,15 +36,30 @@ class ProfileError(ValueError):
     """The API's cafeteria profile is not in the shape the circuit needs."""
 
 
+def split_serving(staff: int, soup_seconds: float, main_seconds: float) -> tuple[int, int]:
+    """Staff at soup and rice and at the main dish; each extra person goes where the counter is slowest."""
+    soup, main = 1, 1
+    for _ in range(staff - 2):
+        if soup / soup_seconds <= main / main_seconds:
+            soup += 1
+        else:
+            main += 1
+    return soup, main
+
+
 @dataclass
-class Station:
+class Step:
+    """Soup and rice, main dish, or payment, with the people serving it now."""
+
     id: str
     service_seconds: float
     service_sd_seconds: float
-    usual_staff: int = 1
     staff: int = 1
     busy: int = 0
     queue: deque = field(default_factory=deque)
+    # A lone counter worker serves soup and the main dish in one go; the main dish step is then skipped.
+    combined_with: "Step | None" = None
+    skipped: bool = False
 
 
 class VirtualCircuit:
@@ -51,6 +70,7 @@ class VirtualCircuit:
         self.clock: datetime | None = None
         self.in_line: set[int] = set()
         self.plan: list[dict] = []
+        self.usual_staff: dict[str, int] = {}
         # Register payment times (party size 1) not yet taken by the bridge.
         self.payments: list[datetime] = []
         self.apply_profile(profile)
@@ -63,10 +83,14 @@ class VirtualCircuit:
         """
         try:
             zone = ZoneInfo(profile["timezone"])
-            stations = [
-                Station(item["id"], float(item["serviceSeconds"]), float(item["serviceSdSeconds"]), int(item["staff"]))
-                for item in profile["stations"]
+            usual = {station["id"]: int(station["staff"]) for station in profile["stations"]}
+            steps = [
+                Step(task["id"], float(task["seconds"]), float(task["sdSeconds"]))
+                for station in profile["stations"]
+                for task in station["tasks"]
             ]
+            if [step.id for step in steps] != ["soup", "main", "payment"] or set(usual) != {"serving", "payment"}:
+                raise ValueError("serving counter and payment stations")
             missing = [
                 key
                 for key in ("dailyCustomers", "arrivalIntervals", "sensorMissRate", "sensorDoubleCountRate")
@@ -76,12 +100,12 @@ class VirtualCircuit:
                 raise KeyError(missing[0])
         except (KeyError, TypeError, ValueError) as error:
             raise ProfileError(f"the cafeteria profile has no usable {error}") from error
-        old = {station.id: station for station in getattr(self, "stations", [])}
-        for station in stations:
-            if station.id in old:
-                previous = old[station.id]
-                station.staff, station.busy, station.queue = previous.staff, previous.busy, previous.queue
-        self.profile, self.zone, self.stations = profile, zone, stations
+        old = {step.id: step for step in getattr(self, "steps", [])}
+        for step in steps:
+            if step.id in old:
+                previous = old[step.id]
+                step.staff, step.busy, step.queue = previous.staff, previous.busy, previous.queue
+        self.profile, self.zone, self.steps, self.usual_staff = profile, zone, steps, usual
         if self.clock is not None:
             self.restaff(self.clock)
 
@@ -134,13 +158,14 @@ class VirtualCircuit:
 
     # Shift plan -------------------------------------------------------------------------
 
-    def staff_at(self, station: Station, moment: datetime) -> int:
+    def staff_at(self, station: str, moment: datetime) -> int:
+        """People at the serving counter or the register at `moment`."""
         local = moment.astimezone(self.zone)
         minute = local.hour * 60 + local.minute + local.second / 60
         for row in self.plan:
-            if row["station"] == station.id and minutes_of(row["start"]) <= minute < minutes_of(row["end"]):
+            if row["station"] == station and minutes_of(row["start"]) <= minute < minutes_of(row["end"]):
                 return int(row["staff"])
-        return station.usual_staff
+        return self.usual_staff[station]
 
     def set_plan(self, rows: list[dict]) -> None:
         """Staff the stations from the shift plan of the day the circuit clock is on."""
@@ -155,10 +180,15 @@ class VirtualCircuit:
                 self.schedule(moment, "shift")
 
     def restaff(self, moment: datetime) -> None:
-        for index, station in enumerate(self.stations):
-            station.staff = self.staff_at(station, moment)
-            while station.queue and station.busy < station.staff:
-                self.start_service(moment, index, station.queue.popleft())
+        soup, main, payment = self.steps
+        serving = self.staff_at("serving", moment)
+        alone = serving <= 1
+        soup.combined_with, main.skipped = (main if alone else None), alone
+        soup.staff, main.staff = (1, 1) if alone else split_serving(serving, soup.service_seconds, main.service_seconds)
+        payment.staff = self.staff_at("payment", moment)
+        for index, step in enumerate(self.steps):
+            while step.queue and (step.skipped or step.busy < step.staff):
+                self.start_service(moment, index, step.queue.popleft())
 
     # Engine -----------------------------------------------------------------------------
 
@@ -168,33 +198,40 @@ class VirtualCircuit:
     def reset(self, start: datetime) -> None:
         self.events.clear()
         self.in_line.clear()
-        for station in self.stations:
-            station.busy = 0
-            station.queue.clear()
+        for step in self.steps:
+            step.busy = 0
+            step.queue.clear()
         self.clock = start
         self.set_plan([])
         arrival = self.next_arrival(start)
         if arrival is not None:
             self.schedule(arrival, "arrival")
 
-    def service_time(self, station: Station) -> float:
-        mean, sd = station.service_seconds, station.service_sd_seconds
+    def sample(self, mean: float, sd: float) -> float:
         if sd <= 0:
             return mean
         shape = (mean / sd) ** 2
         return self.random.gammavariate(shape, mean / shape)
 
+    def service_time(self, step: Step) -> float:
+        if step.skipped:
+            return 0.0
+        seconds = self.sample(step.service_seconds, step.service_sd_seconds)
+        if step.combined_with is not None:
+            seconds += self.sample(step.combined_with.service_seconds, step.combined_with.service_sd_seconds)
+        return seconds
+
     def start_service(self, moment: datetime, index: int, customer_id: int) -> None:
-        station = self.stations[index]
-        station.busy += 1
-        self.schedule(moment + timedelta(seconds=self.service_time(station)), "done", customer_id, index)
+        step = self.steps[index]
+        step.busy += 1
+        self.schedule(moment + timedelta(seconds=self.service_time(step)), "done", customer_id, index)
 
     def enter_station(self, moment: datetime, index: int, customer_id: int) -> None:
-        station = self.stations[index]
-        if station.busy < station.staff:
+        step = self.steps[index]
+        if step.skipped or step.busy < step.staff:
             self.start_service(moment, index, customer_id)
         else:
-            station.queue.append(customer_id)
+            step.queue.append(customer_id)
 
     def sensor(self, moment: datetime) -> list[datetime]:
         roll = self.random.random()
@@ -220,12 +257,11 @@ class VirtualCircuit:
             elif kind == "shift":
                 self.restaff(moment)
             else:
-                station = self.stations[index] if index < len(self.stations) else None
-                if station is not None:
-                    station.busy = max(0, station.busy - 1)
-                    if station.queue and station.busy < station.staff:
-                        self.start_service(moment, index, station.queue.popleft())
-                if index + 1 < len(self.stations):
+                step = self.steps[index]
+                step.busy = max(0, step.busy - 1)
+                if step.queue and (step.skipped or step.busy < step.staff):
+                    self.start_service(moment, index, step.queue.popleft())
+                if index + 1 < len(self.steps):
                     self.enter_station(moment, index + 1, customer_id)
                 else:
                     self.in_line.discard(customer_id)

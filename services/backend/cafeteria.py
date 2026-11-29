@@ -54,16 +54,25 @@ class ArrivalInterval(BaseModel):
         return self
 
 
-class Station(BaseModel):
-    """One station of the serving line."""
+class Task(BaseModel):
+    """One step a customer goes through at a station, with its measured service time."""
 
     model_config = ConfigDict(extra="forbid")
     id: Literal["soup", "main", "payment"]
     name: str = Field(min_length=1, max_length=40)
-    serviceSeconds: float = Field(gt=0, le=600)
-    serviceSdSeconds: float = Field(ge=0, le=600)
-    # Staff serving here when the day's shift plan has no row for the time.
+    seconds: float = Field(gt=0, le=600)
+    sdSeconds: float = Field(ge=0, le=600)
+
+
+class Station(BaseModel):
+    """A station of the line: the serving counter, or the register."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: Literal["serving", "payment"]
+    name: str = Field(min_length=1, max_length=40)
+    # Staff working here when the day's shift plan has no row for the time.
     staff: int = Field(ge=1, le=6, strict=True)
+    tasks: list[Task] = Field(min_length=1, max_length=2)
 
 
 class Profile(BaseModel):
@@ -76,8 +85,8 @@ class Profile(BaseModel):
     periods: list[Period] = Field(min_length=1, max_length=8)
     arrivalIntervals: list[ArrivalInterval] = Field(min_length=1, max_length=48)
     dailyCustomers: dict[str, int]
-    # The wait model has these three stations, in this order.
-    stations: list[Station] = Field(min_length=3, max_length=3)
+    # The serving counter (soup and rice, then the main dish and sides) and the register.
+    stations: list[Station] = Field(min_length=2, max_length=2)
     waitAlertMinutes: float = Field(gt=0, le=180)
     sensorMissRate: float = Field(ge=0, le=0.5)
     sensorDoubleCountRate: float = Field(ge=0, le=0.5)
@@ -109,8 +118,9 @@ class Profile(BaseModel):
     def consistent(self):
         if minutes_of(self.closeTime) <= minutes_of(self.openTime):
             raise ValueError("Closing time must be after opening time")
-        if [station.id for station in self.stations] != ["soup", "main", "payment"]:
-            raise ValueError("Stations must be soup, main, and payment, in that order")
+        layout = [(station.id, [task.id for task in station.tasks]) for station in self.stations]
+        if layout != [("serving", ["soup", "main"]), ("payment", ["payment"])]:
+            raise ValueError("Stations must be the serving counter (soup, then main) and payment, in that order")
         intervals = sorted(self.arrivalIntervals, key=lambda item: minutes_of(item.start))
         for previous, current in pairwise(intervals):
             if minutes_of(current.start) < minutes_of(previous.end):
@@ -124,11 +134,15 @@ class Profile(BaseModel):
     def zone(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
 
-    def service_seconds(self) -> list[float]:
-        return [station.serviceSeconds for station in self.stations]
+    def tasks(self) -> list[Task]:
+        """Soup and rice, main dish, payment: the three steps of the wait model, in order."""
+        return [task for station in self.stations for task in station.tasks]
 
-    def usual_staff(self) -> list[int]:
-        return [station.staff for station in self.stations]
+    def service_seconds(self) -> list[float]:
+        return [task.seconds for task in self.tasks()]
+
+    def usual_staff(self) -> dict[str, int]:
+        return {station.id: station.staff for station in self.stations}
 
 
 _lock = Lock()

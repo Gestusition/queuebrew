@@ -5,9 +5,10 @@ import { apiFetch } from "./api";
 
 export type Period = { label: string; startHour: number; endHour: number };
 export type ArrivalInterval = { start: string; end: string; weight: number };
-export type StationId = "soup" | "main" | "payment";
-export const STATION_IDS: StationId[] = ["soup", "main", "payment"];
-export type Station = { id: StationId; name: string; serviceSeconds: number; serviceSdSeconds: number; staff: number };
+export type StationId = "serving" | "payment";
+export const STATION_IDS: StationId[] = ["serving", "payment"];
+export type Task = { id: "soup" | "main" | "payment"; name: string; seconds: number; sdSeconds: number };
+export type Station = { id: StationId; name: string; staff: number; tasks: Task[] };
 export type Weekday = "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
 export const WEEKDAYS: Weekday[] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 

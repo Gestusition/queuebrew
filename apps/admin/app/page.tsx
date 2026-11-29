@@ -3,7 +3,7 @@
 import { apiFetch, POLL_INTERVAL_MS } from "@queuebrew/shared/api";
 import { AppHeader, type HeaderBadge } from "@queuebrew/shared/AppHeader";
 import { AccountMenu, AuthGate } from "@queuebrew/shared/auth";
-import { ActionList, dayName, PlanTable, StaffingLine } from "@queuebrew/shared/today";
+import { ActionList, counterSplit, dayName, PlanTable, StaffingLine } from "@queuebrew/shared/today";
 import { type CafeteriaProfile, hourLabel, profileHours, useAppConfig } from "@queuebrew/shared/cafeteria";
 import {
   Activity,
@@ -453,10 +453,10 @@ function AdminDashboard() {
               <StatCard label="Staff needed" value={estimate.plan.needed ? `${estimate.plan.needed.serving} / ${estimate.plan.needed.payment}` : null}
                 empty="Not yet"
                 note={estimate.plan.needed
-                  ? `For the next 30 minutes at ${stationOrder}, from ${estimate.plan.needed.ratePerMinute} people a minute counted at the door in the last 15 minutes`
+                  ? `For the next 30 minutes at ${stationOrder} (counter: ${counterSplit(estimate.plan.needed.serving, profile)}), from ${estimate.plan.needed.ratePerMinute} people a minute counted at the door in the last 15 minutes`
                   : "Measured during service, once the door counter has counted 10 people today"} />
               <StatCard label="Staff now" value={`${estimate.staff.serving} / ${estimate.staff.payment}`}
-                note={`People now at ${stationOrder}, from today's ${estimate.staffSource === "auto" ? "automatic" : estimate.staffSource === "manual" ? "saved" : "usual"} plan`} />
+                note={`People now at ${stationOrder} (counter: ${counterSplit(estimate.staff.serving, profile)}), from today's ${estimate.staffSource === "auto" ? "automatic" : estimate.staffSource === "manual" ? "saved" : "usual"} plan`} />
             </div>
             <EstimateNotes estimate={estimate} />
             <section className={styles.analyticsSurface + " " + styles.todayPanel} aria-labelledby="today-heading">

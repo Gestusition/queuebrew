@@ -5,8 +5,8 @@
 .action[data-urgent="true"] { border-color: #e8b4bc; border-left-color: #b3384c; background: #fff6f7; color: #7d2533; }
 .action[data-urgent="true"] span { color: #7d2533; }
 .calm { margin: 0; color: #2e6b45; font-size: 14px; font-weight: 600; }
-.staffing { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; color: #4a5566; font-size: 13px; }
-.staffing strong { color: #253047; font-weight: 650; }
+.jobs td:not(:first-child), .jobs th:not(:first-child) { text-align: center; }
+.jobs td:not(:first-child) { font-size: 16px; font-weight: 650; color: #253047; }
 .tableScroll { overflow-x: auto; }
 .table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
 .table th { padding: 10px 12px; color: #5f6b7a; font-weight: 600; white-space: nowrap; }

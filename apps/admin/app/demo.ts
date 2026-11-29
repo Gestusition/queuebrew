@@ -64,7 +64,7 @@ export function demoDashboard(profile: CafeteriaProfile): Dashboard {
       paceFactor: 0.92,
       payRatio: 0.96,
       paceNote: null,
-      staff: { serving: 3, payment: 1 },
+      staff: { serving: 4, payment: 2 },
       staffSource: "auto",
       plan: {
         date: new Date().toISOString().slice(0, 10),
@@ -80,10 +80,10 @@ export function demoDashboard(profile: CafeteriaProfile): Dashboard {
         now: { serving: 4, payment: 2 },
         next: { at: "12:30", inMinutes: 12, serving: 4, payment: 1 },
         slots: [
-          { start: "11:30", end: "12:00", suggestedServing: 2, soup: 1, main: 1, suggestedPayment: 1, serving: 2, payment: 1, expectedEntries: 97, entries: 101, suggestedWaitMinutes: 4.1, current: false },
-          { start: "12:00", end: "12:30", suggestedServing: 4, soup: 2, main: 2, suggestedPayment: 2, serving: 4, payment: 2, expectedEntries: 205, entries: 156, suggestedWaitMinutes: 8, current: true },
-          { start: "12:30", end: "13:00", suggestedServing: 4, soup: 2, main: 2, suggestedPayment: 1, serving: 4, payment: 1, expectedEntries: 105, entries: null, suggestedWaitMinutes: 9.6, current: false },
-          { start: "13:00", end: "13:30", suggestedServing: 2, soup: 1, main: 1, suggestedPayment: 1, serving: 2, payment: 1, expectedEntries: 57, entries: null, suggestedWaitMinutes: 1.1, current: false },
+          { start: "11:30", end: "12:00", suggestedServing: 2, suggestedPayment: 1, serving: 2, payment: 1, expectedEntries: 97, entries: 101, suggestedWaitMinutes: 4.1, current: false },
+          { start: "12:00", end: "12:30", suggestedServing: 4, suggestedPayment: 2, serving: 4, payment: 2, expectedEntries: 205, entries: 156, suggestedWaitMinutes: 8, current: true },
+          { start: "12:30", end: "13:00", suggestedServing: 4, suggestedPayment: 1, serving: 4, payment: 1, expectedEntries: 105, entries: null, suggestedWaitMinutes: 9.6, current: false },
+          { start: "13:00", end: "13:30", suggestedServing: 2, suggestedPayment: 1, serving: 2, payment: 1, expectedEntries: 57, entries: null, suggestedWaitMinutes: 1.1, current: false },
         ],
       },
       actions: [{ kind: "change", at: "12:30", inMinutes: 12, serving: 4, payment: 1, fromServing: 4, fromPayment: 2 }],

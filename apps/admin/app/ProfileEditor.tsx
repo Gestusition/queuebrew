@@ -48,13 +48,11 @@ function RemoveButton({ label, onClick, disabled }: { label: string; onClick: ()
 
 export function ProfileEditor({ profile, onSaved }: { profile: CafeteriaProfile; onSaved: (profile: CafeteriaProfile) => void }) {
   const [draft, setDraft] = useState<CafeteriaProfile>(profile);
-  const [categories, setCategories] = useState(profile.menuCategories.join(", "));
   const [status, setStatus] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setDraft(profile);
-    setCategories(profile.menuCategories.join(", "));
   }, [profile]);
 
   function update<K extends keyof CafeteriaProfile>(key: K, value: CafeteriaProfile[K]) {
@@ -70,7 +68,7 @@ export function ProfileEditor({ profile, onSaved }: { profile: CafeteriaProfile;
     setStatus(null);
   }
 
-  function removeRow(key: "periods" | "arrivalIntervals" | "stations", index: number) {
+  function removeRow(key: "periods" | "arrivalIntervals", index: number) {
     setDraft((current) => ({ ...current, [key]: current[key].filter((_, rowIndex) => rowIndex !== index) }));
     setStatus(null);
   }
@@ -78,19 +76,15 @@ export function ProfileEditor({ profile, onSaved }: { profile: CafeteriaProfile;
   async function save() {
     setSaving(true);
     setStatus(null);
-    const next: CafeteriaProfile = {
-      ...draft,
-      menuCategories: categories.split(",").map((item) => item.trim().toLowerCase().replace(/\s+/g, "-")).filter(Boolean),
-    };
     try {
-      const response = await postJson("/api/admin/config", next);
+      const response = await postJson("/api/admin/config", draft);
       if (!response.ok) {
         const text = (await response.text()).trim();
         throw new Error(response.status === 403 ? "Only admins can change these settings." : text || "Settings could not be saved.");
       }
       const result = await response.json();
       onSaved(result.profile);
-      setStatus({ tone: "ok", text: "Settings saved. Forecasts and staffing were recalculated." });
+      setStatus({ tone: "ok", text: "Settings saved. Wait estimates and the simulation use them now." });
     } catch (error) {
       setStatus({ tone: "error", text: error instanceof Error ? error.message : "Settings could not be saved." });
     } finally {
@@ -100,25 +94,22 @@ export function ProfileEditor({ profile, onSaved }: { profile: CafeteriaProfile;
 
   return (
     <section className={styles.surface} aria-labelledby="profile-heading">
-      <div className={styles.surfaceHeading}><h2 id="profile-heading">Cafeteria profile</h2><span>Used by forecasts, staffing, demo, and simulation</span></div>
+      <div className={styles.surfaceHeading}><h2 id="profile-heading">Cafeteria profile</h2><span>Used by wait estimates, demo, and simulation</span></div>
       <div className={styles.inset}>
         <fieldset className={styles.group}>
           <legend>General</legend>
           <div className={styles.fieldGrid}>
             <TextField label="Cafeteria name" value={draft.name} onChange={(value) => update("name", value)} />
             <TextField label="Time zone" value={draft.timezone} placeholder="Europe/Istanbul" onChange={(value) => update("timezone", value)} />
-            <NumberField label="Opening hour" value={draft.openHour} min={0} max={23} onChange={(value) => update("openHour", value)} />
-            <NumberField label="Closing hour" value={draft.closeHour} min={1} max={24} onChange={(value) => update("closeHour", value)} />
+            <TextField label="Opening time" value={draft.openTime} placeholder="11:30" onChange={(value) => update("openTime", value)} />
+            <TextField label="Closing time" value={draft.closeTime} placeholder="15:00" onChange={(value) => update("closeTime", value)} />
           </div>
         </fieldset>
 
         <fieldset className={styles.group}>
-          <legend>Alerts and staffing</legend>
+          <legend>Alerts</legend>
           <div className={styles.fieldGrid}>
-            <NumberField label="High demand alert" value={draft.occupancyAlertThreshold} min={1} suffix="people" onChange={(value) => update("occupancyAlertThreshold", value)} />
-            <NumberField label="Target wait" value={draft.targetWaitMinutes} min={1} step={0.5} suffix="min" onChange={(value) => update("targetWaitMinutes", value)} />
-            <NumberField label="Maximum utilization" value={draft.maxUtilization} min={0.05} max={0.99} step={0.01} onChange={(value) => update("maxUtilization", value)} />
-            <NumberField label="Most staff to suggest" value={draft.maxServers} min={1} max={50} onChange={(value) => update("maxServers", value)} />
+            <NumberField label="Long wait alert" value={draft.waitAlertMinutes} min={1} step={0.5} suffix="min" onChange={(value) => update("waitAlertMinutes", value)} />
           </div>
         </fieldset>
 
@@ -129,13 +120,12 @@ export function ProfileEditor({ profile, onSaved }: { profile: CafeteriaProfile;
               <NumberField key={day} label={titleCase(day)} value={draft.dailyCustomers[day]} min={0}
                 onChange={(value) => update("dailyCustomers", { ...draft.dailyCustomers, [day]: value })} />
             ))}
-            <NumberField label="Wet dish share" value={draft.wetShare} min={0} max={1} step={0.05} onChange={(value) => update("wetShare", value)} />
           </div>
         </fieldset>
 
         <fieldset className={styles.group}>
           <legend>Arrival pattern</legend>
-          <p className={styles.hint}>Relative share of the day&apos;s customers arriving in each interval.</p>
+          <p className={styles.hint}>Relative share of the day&apos;s customers entering in each interval. The simulation and demo use this pattern.</p>
           <div className={styles.table} role="group" aria-label="Arrival intervals">
             {draft.arrivalIntervals.map((interval, index) => (
               <div className={styles.tableRow} key={index}>
@@ -164,36 +154,33 @@ export function ProfileEditor({ profile, onSaved }: { profile: CafeteriaProfile;
               </div>
             ))}
           </div>
-          <button type="button" className={styles.addButton} onClick={() => update("periods", [...draft.periods, { label: "New period", startHour: draft.openHour, endHour: draft.closeHour }])}>
+          <button type="button" className={styles.addButton} onClick={() => update("periods", [...draft.periods, { label: "New period", startHour: Number(draft.openTime.split(":")[0]), endHour: Number(draft.closeTime.split(":")[0]) }])}>
             <Plus size={15} aria-hidden="true" /> Add period
           </button>
         </fieldset>
 
         <fieldset className={styles.group}>
           <legend>Service stations</legend>
-          <p className={styles.hint}>Customers pass the stations in this order. Service times are mean seconds per customer.</p>
+          <p className={styles.hint}>
+            Customers pass the stations in this order. Times are seconds per customer, measured on 27 Nov 2026 by default.
+            The wait estimate uses the means; the simulation also uses the standard deviations. Usual staff serve at the station
+            whenever the day&apos;s shift plan has no row for that time.
+          </p>
           <div className={styles.table} role="group" aria-label="Service stations">
             {draft.stations.map((station, index) => (
-              <div className={styles.tableRow + " " + styles.stationRow} key={index}>
-                <TextField label="Id" value={station.id} onChange={(value) => updateRow("stations", index, { id: value })} />
-                <TextField label="Name" value={station.name} onChange={(value) => updateRow("stations", index, { name: value })} />
-                <NumberField label="Servers" value={station.servers} min={1} max={20} onChange={(value) => updateRow("stations", index, { servers: value })} />
-                <NumberField label="Service" value={station.serviceSeconds} min={1} suffix="s" onChange={(value) => updateRow("stations", index, { serviceSeconds: value })} />
-                <NumberField label="Wet dish service" value={station.wetServiceSeconds ?? Number.NaN} min={1} suffix="s"
-                  onChange={(value) => updateRow("stations", index, { wetServiceSeconds: Number.isFinite(value) ? value : null })} />
-                <RemoveButton label={`Remove station ${station.name}`} disabled={draft.stations.length === 1} onClick={() => removeRow("stations", index)} />
+              <div className={styles.tableRow + " " + styles.stationRow} key={station.id}>
+                <TextField label={`Station ${index + 1} name`} value={station.name} onChange={(value) => updateRow("stations", index, { name: value })} />
+                <NumberField label="Mean service" value={station.serviceSeconds} min={1} step={0.01} suffix="s" onChange={(value) => updateRow("stations", index, { serviceSeconds: value })} />
+                <NumberField label="Standard deviation" value={station.serviceSdSeconds} min={0} step={0.01} suffix="s" onChange={(value) => updateRow("stations", index, { serviceSdSeconds: value })} />
+                <NumberField label={`Usual staff at station ${index + 1}`} value={station.staff} min={1} max={6} onChange={(value) => updateRow("stations", index, { staff: value })} />
               </div>
             ))}
           </div>
-          <button type="button" className={styles.addButton} onClick={() => update("stations", [...draft.stations, {
-            id: `station-${draft.stations.length + 1}`, name: "New station", servers: 1, serviceSeconds: 10, wetServiceSeconds: null,
-          }])}><Plus size={15} aria-hidden="true" /> Add station</button>
         </fieldset>
 
         <fieldset className={styles.group}>
-          <legend>Menu and simulated sensors</legend>
+          <legend>Simulated sensors</legend>
           <div className={styles.fieldGrid}>
-            <TextField label="Menu categories (comma separated)" value={categories} onChange={(value) => { setCategories(value); setStatus(null); }} />
             <NumberField label="Missed crossing rate" value={draft.sensorMissRate} min={0} max={0.5} step={0.005} onChange={(value) => update("sensorMissRate", value)} />
             <NumberField label="Double count rate" value={draft.sensorDoubleCountRate} min={0} max={0.5} step={0.005} onChange={(value) => update("sensorDoubleCountRate", value)} />
           </div>
@@ -201,7 +188,7 @@ export function ProfileEditor({ profile, onSaved }: { profile: CafeteriaProfile;
 
         <div className={styles.saveRow}>
           <button type="button" className={styles.primaryButton} disabled={saving} onClick={() => void save()}>{saving ? "Saving..." : "Save profile"}</button>
-          <button type="button" className={styles.secondaryButton} disabled={saving} onClick={() => { setDraft(profile); setCategories(profile.menuCategories.join(", ")); setStatus(null); }}>Discard changes</button>
+          <button type="button" className={styles.secondaryButton} disabled={saving} onClick={() => { setDraft(profile); setStatus(null); }}>Discard changes</button>
           {status && <p className={styles.status} data-tone={status.tone} role="status">{status.text}</p>}
         </div>
       </div>

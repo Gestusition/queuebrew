@@ -24,7 +24,10 @@
 .inputWithSuffix em { color: #5f6b7a; font-size: 12px; font-style: normal; font-weight: 500; }
 .table { display: grid; gap: 10px; }
 .tableRow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 38px; align-items: end; gap: 10px; }
-.stationRow { grid-template-columns: minmax(0, .8fr) minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)) 38px; }
+.stationRow { grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)); }
+.shiftRow { grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)) 38px; }
+.planState { margin: 16px 0; color: #4a5566; font-size: 13px; line-height: 1.5; }
+.saveSpacing { margin-top: 22px; }
 .iconButton { display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; background: transparent; color: #5f6b7a; }
 .iconButton:hover { color: #b14c5b; }
 .iconButton:disabled { opacity: .35; cursor: not-allowed; }
@@ -60,7 +63,7 @@
   .inset { padding: 18px 16px; border-radius: 18px; }
   .settingRow { align-items: flex-start; gap: 16px; }
   .fieldGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .tableRow, .stationRow { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: 10px; border-bottom: 1px dashed #e1e4e9; }
+  .tableRow, .stationRow, .shiftRow { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: 10px; border-bottom: 1px dashed #e1e4e9; }
   .userRow, .addUser { grid-template-columns: 1fr; }
 }
 .srOnlyLabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }

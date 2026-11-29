@@ -1,277 +1,275 @@
-import csv
-import io
+"""Live wait estimates and their check against waits measured at the register.
+
+The estimate for "someone entering now" uses today's door entries of the active data mode, the
+day's shift plan, and the station service times in the cafeteria profile (wait_model.py). Once
+the register has enough Payment done presses, today's pace of the line is fitted to them
+(pace.py) and scales the service times first. The register check compares the estimate each
+matched customer would have got at the door, with and without that calibration, with the wait
+measured from register payments (payments.matched_waits).
+"""
+
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import date, datetime, timedelta
 from threading import Lock
 
 import clock
 import datamode
+import numpy as np
+import pace
+import wait_model
 from cafeteria import get_profile
-from config import BOOSTING_MIN_SAMPLES, HISTORY_DAYS, MIN_SERVICE_SAMPLES, MIN_TRAINING_SAMPLES
+from config import HISTORY_DAYS
 from database import connection
-from payments import measured_waits
-from queue_model import recommend_servers
-from sklearn.ensemble import HistGradientBoostingRegressor
-from sklearn.linear_model import LinearRegression
-from sklearn.metrics import mean_absolute_error
+from payments import matched_waits
+from shifts import day_start, rows_for
+from wait_model import CLOSE_MINUTE, OPEN_MINUTE, STATIONS, ModelLoadError
 
-state_lock = Lock()
-model = None
-validation_mae = None
-sample_count = 0
-trained_at = None
-model_name = None
-cached_plan = None
+CLOSED_MESSAGE = "Estimates cover 11:30 to 15:00, the service hours the model was trained on."
+NO_RATIO = "Pace calibration starts once an earlier service day has at least 20 Payment done presses."
+NO_FIT = "Pace calibration needs 20 Payment done presses today, the latest within the last 10 minutes."
+REFIT_MINUTES = 15
 
-
-def parse_time(value: str) -> datetime:
-    return datetime.fromisoformat(value).astimezone(UTC)
+_lock = Lock()
+_pace_cache: dict = {}
+_totals_cache: dict = {}
+_day_cache: dict = {}
 
 
-model_categories: tuple[str, ...] = ()
+def local_minutes(moment: datetime, zone) -> float:
+    local = moment.astimezone(zone)
+    return local.hour * 60 + local.minute + local.second / 60 + local.microsecond / 6e7
 
 
-def model_features(occupancy: int, hour: int, day_of_week: int, menu_category: str, categories: tuple[str, ...]):
-    category = menu_category.lower()
-    return [float(occupancy), float(hour), float(day_of_week)] + [float(category == item) for item in categories]
+def entry_times(db, source: str, start: datetime, end: datetime) -> list[datetime]:
+    """Door entries between `start` and `end`, one per person, in time order."""
+    rows = db.execute(
+        """SELECT recorded_at, arrivals FROM observations
+           WHERE source = ? AND arrivals > 0 AND recorded_at >= ? AND recorded_at <= ?
+           ORDER BY recorded_at, id""",
+        (source, clock.iso(start), clock.iso(end)),
+    ).fetchall()
+    return [datetime.fromisoformat(row["recorded_at"]) for row in rows for _ in range(int(row["arrivals"]))]
 
 
-def retrain() -> None:
-    global model, validation_mae, sample_count, trained_at, model_name, model_categories
-    profile = get_profile()
-    local_time = profile.zone
-    categories = tuple(profile.menuCategories)
+def paid_times(db, mode: str, start: datetime, end: datetime) -> list[datetime]:
+    """Register payments between `start` and `end`, one per paying person, in time order."""
+    rows = db.execute(
+        """SELECT paid_at, party_size FROM payments
+           WHERE mode = ? AND paid_at >= ? AND paid_at <= ? ORDER BY paid_at, id""",
+        (mode, clock.iso(start), clock.iso(end)),
+    ).fetchall()
+    return [datetime.fromisoformat(row["paid_at"]) for row in rows for _ in range(int(row["party_size"]))]
+
+
+def daily_totals(mode: str, zone, today: date) -> dict[date, tuple[int, int]]:
+    """(door entries, paid people) per earlier local day, cached for the day."""
+    key = (mode, today, str(zone))
+    with _lock:
+        if key in _totals_cache:
+            return _totals_cache[key]
+    midnight = datetime(today.year, today.month, today.day, tzinfo=zone)
+    since, until = clock.iso(midnight - timedelta(days=HISTORY_DAYS + 10)), clock.iso(midnight)
     with connection() as db:
-        observations = db.execute(
-            """SELECT occupancy, recorded_at, COALESCE(menu_category, '') AS menu_category,
-                      observed_wait_minutes
-               FROM observations
-               WHERE source = ? AND observed_wait_minutes IS NOT NULL""",
-            (datamode.observation_source(),),
-        ).fetchall()
-        # Waits measured from register payments matched to entrance arrivals.
-        payment_waits, _ = measured_waits(db, datamode.current_mode(), local_time)
-
-    samples = []
-    for row in observations:
-        event = parse_time(row["recorded_at"])
-        samples.append((event, int(row["occupancy"]), row["menu_category"], float(row["observed_wait_minutes"])))
-    for arrived_at, queue, wait in payment_waits:
-        samples.append((parse_time(clock.iso(arrived_at)), queue, "", wait))
-    samples.sort(key=lambda sample: sample[0])
-
-    if len(samples) < MIN_TRAINING_SAMPLES:
-        with state_lock:
-            model = None
-            validation_mae = None
-            sample_count = len(samples)
-            trained_at = None
-            model_name = None
-        return
-
-    features = []
-    targets = []
-    for event, occupancy, category, wait in samples:
-        local = event.astimezone(local_time)
-        features.append(model_features(occupancy, local.hour, (local.weekday() + 1) % 7, category, categories))
-        targets.append(wait)
-    split = min(len(samples) - 1, max(MIN_TRAINING_SAMPLES - 2, int(len(samples) * 0.8)))
-    estimator = (
-        HistGradientBoostingRegressor(max_depth=3, max_iter=100, min_samples_leaf=10, random_state=42)
-        if len(samples) >= BOOSTING_MIN_SAMPLES
-        else LinearRegression()
-    )
-    estimator.fit(features[:split], targets[:split])
-    mae = float(mean_absolute_error(targets[split:], estimator.predict(features[split:])))
-    estimator.fit(features, targets)
-    with state_lock:
-        model = estimator
-        validation_mae = round(mae, 2)
-        sample_count = len(samples)
-        trained_at = clock.now().astimezone(local_time).isoformat()
-        model_name = type(estimator).__name__
-        model_categories = categories
-
-
-def profile_service_seconds(profile) -> float:
-    """Mean service time of the bottleneck station, mixing wet and dry dishes by the profile's share."""
-    return max(
-        station.serviceSeconds
-        if station.wetServiceSeconds is None
-        else station.serviceSeconds * (1 - profile.wetShare) + station.wetServiceSeconds * profile.wetShare
-        for station in profile.stations
-    )
-
-
-def bottleneck_seconds_per_customer(profile) -> float:
-    """Seconds per customer at the slowest station given its configured server count."""
-    return max(
-        (
-            station.serviceSeconds
-            if station.wetServiceSeconds is None
-            else station.serviceSeconds * (1 - profile.wetShare) + station.wetServiceSeconds * profile.wetShare
-        )
-        / station.servers
-        for station in profile.stations
-    )
-
-
-def capacity_plan() -> dict:
-    profile = get_profile()
-    local_time = profile.zone
-    cutoff = clock.iso(clock.now() - timedelta(days=HISTORY_DAYS))
-    with connection() as db:
-        arrivals = db.execute(
+        entries = db.execute(
             """SELECT recorded_at, arrivals FROM observations
-               WHERE source = ? AND recorded_at >= ?""",
-            (datamode.observation_source(), cutoff),
+               WHERE source = ? AND arrivals > 0 AND recorded_at >= ? AND recorded_at < ?""",
+            (datamode.SOURCES[mode], since, until),
         ).fetchall()
-        service_observations = db.execute(
-            """SELECT service_seconds FROM observations
-               WHERE source = ? AND service_seconds IS NOT NULL""",
-            (datamode.observation_source(),),
+        payments = db.execute(
+            "SELECT paid_at, party_size FROM payments WHERE mode = ? AND paid_at >= ? AND paid_at < ?",
+            (mode, since, until),
         ).fetchall()
-        _, payment_service = measured_waits(db, datamode.current_mode(), local_time, cutoff)
+    counts: dict[date, list[int]] = defaultdict(lambda: [0, 0])
+    for row in entries:
+        counts[datetime.fromisoformat(row["recorded_at"]).astimezone(zone).date()][0] += int(row["arrivals"])
+    for row in payments:
+        counts[datetime.fromisoformat(row["paid_at"]).astimezone(zone).date()][1] += int(row["party_size"])
+    totals = {day: (value[0], value[1]) for day, value in sorted(counts.items())}
+    with _lock:
+        _totals_cache.clear()
+        _totals_cache[key] = totals
+    return totals
 
-    totals = defaultdict(float)
-    days = defaultdict(set)
-    for row in arrivals:
-        event = parse_time(row["recorded_at"]).astimezone(local_time)
-        totals[event.hour] += int(row["arrivals"])
-        days[event.hour].add(event.date())
-    seconds = [float(row["service_seconds"]) for row in service_observations]
-    seconds.extend(payment_service)
-    seconds = [value for value in seconds if 0 < value <= 3600]
-    service_mean = sum(seconds) / len(seconds) if len(seconds) >= MIN_SERVICE_SAMPLES else None
-    service_source = "measured"
-    if service_mean is None:
-        # Until enough service times are measured, plan with the slowest station's configured mean.
-        service_mean = profile_service_seconds(profile)
-        service_source = "profile"
 
-    if not arrivals:
-        return {
-            "status": "needs-arrival-data",
-            "serviceSecondsMean": round(service_mean, 2),
-            "serviceSource": service_source,
-            "hours": [],
-            "shifts": [],
-        }
-    service_per_hour = 3600 / service_mean
-    hours = [
-        recommend_servers(
-            totals[hour] / max(1, len(days[hour])),
-            service_per_hour,
-            hour,
-            profile.targetWaitMinutes,
-            profile.maxUtilization,
-            profile.maxServers,
-        )
-        for hour in sorted(totals)
-        if profile.openHour <= hour < profile.closeHour
-    ]
-    shifts = []
-    for row in hours:
-        staff = row["recommendedStaff"]
-        if staff is None:
-            continue
-        if shifts and shifts[-1]["staff"] == staff and shifts[-1]["endHour"] == row["hour"]:
-            shifts[-1]["endHour"] = row["hour"] + 1
-        else:
-            shifts.append({"startHour": row["hour"], "endHour": row["hour"] + 1, "staff": staff})
-    return {
+def ratio_before(totals: dict[date, tuple[int, int]], day: date) -> float | None:
+    return pace.pay_ratio([value for earlier, value in totals.items() if earlier < day])
+
+
+def todays_pace(key: tuple, fit_args: tuple) -> float | None:
+    """Pace factor for today, refitted at most every two minutes or when new data arrives."""
+    with _lock:
+        if key in _pace_cache:
+            return _pace_cache[key]
+    factor = pace.fit(*fit_args)
+    with _lock:
+        if len(_pace_cache) > 32:
+            _pace_cache.clear()
+        _pace_cache[key] = factor
+    return factor
+
+
+def current_estimate(now: datetime | None = None) -> dict:
+    """Entry counts for today and the queueing estimate for someone entering at `now`."""
+    profile = get_profile()
+    zone = profile.zone
+    mode = datamode.current_mode()
+    now = now or clock.now()
+    today = now.astimezone(zone).date()
+    with connection() as db:
+        entries = entry_times(db, datamode.SOURCES[mode], day_start(now), now)
+        paid = paid_times(db, mode, day_start(now), now)
+        rows = rows_for(db, mode, today)
+    minutes = [local_minutes(moment, zone) for moment in entries]
+    paid_minutes = [local_minutes(moment, zone) for moment in paid]
+    now_minute = local_minutes(now, zone)
+    sched = wait_model.schedule(rows, profile.usual_staff())
+    result = {
         "status": "ready",
-        "serviceSecondsMean": round(service_mean, 2),
-        "serviceSource": service_source,
-        "targetWaitMinutes": profile.targetWaitMinutes,
-        "maxServers": profile.maxServers,
-        "hours": hours,
-        "shifts": shifts,
+        "message": None,
+        "entriesToday": len(minutes),
+        "entriesLast15": sum(1 for minute in minutes if minute > now_minute - 15),
+        "entriesLast30": sum(1 for minute in minutes if minute > now_minute - 30),
+        "paidToday": len(paid_minutes),
+        "waitMinutes": None,
+        "fluidWaitMinutes": None,
+        "waitAlertMinutes": profile.waitAlertMinutes,
+        "longWait": False,
+        "method": "model",
+        "paceFactor": None,
+        "payRatio": None,
+        "paceNote": None,
+        "staff": {
+            station: wait_model.staff_at(sched, index, now_minute - OPEN_MINUTE)
+            for index, station in enumerate(STATIONS)
+        },
+        "outOfRange": [],
     }
-
-
-def refresh_plan_cache() -> dict:
-    global cached_plan
-    current = capacity_plan()
-    with state_lock:
-        cached_plan = current
-    return current
-
-
-def get_plan() -> dict:
-    with state_lock:
-        current = cached_plan
-    return current if current is not None else refresh_plan_cache()
-
-
-def prediction(occupancy: int, hour: int, day_of_week: int | None = None, menu_category: str = "") -> dict | None:
-    with state_lock:
-        estimator = model
-        mae = validation_mae
-        samples = sample_count
-        last_trained = trained_at
-        algorithm = model_name
-        categories = model_categories
-    plan = get_plan()
-    staffing = next((row for row in plan["hours"] if row["hour"] == hour), None)
-    if estimator is None:
-        analytical = staffing["analyticalWaitMinutes"] if staffing else None
-        if analytical is None and occupancy <= 0:
-            return None
-        # Steady-state M/M/c ignores a backlog that has already formed, so also clear the people
-        # in line at the bottleneck station's current service rate and report the larger wait.
-        backlog = occupancy * bottleneck_seconds_per_customer(get_profile()) / 60
-        wait = max(analytical or 0.0, backlog)
-        return {
-            "waitMinutes": round(min(wait, 180), 1),
-            "recommendedStaff": staffing["recommendedStaff"] if staffing else None,
-            "validationMae": None,
-            "trainingSamples": samples,
-            "trainedAt": None,
-            "algorithm": "Queue backlog" if backlog >= (analytical or 0.0) else "M/M/c",
-        }
-    local_now = clock.now().astimezone(get_profile().zone)
-    day = day_of_week if day_of_week is not None else (local_now.weekday() + 1) % 7
-    features = model_features(occupancy, hour, day, menu_category, categories)
-    wait = max(0, min(180, float(estimator.predict([features])[0])))
-    return {
-        "waitMinutes": round(wait, 1),
-        "recommendedStaff": staffing["recommendedStaff"] if staffing else None,
-        "validationMae": mae,
-        "trainingSamples": samples,
-        "trainedAt": last_trained,
-        "algorithm": algorithm,
-    }
-
-
-def model_health() -> dict:
-    with state_lock:
-        return {"ready": model is not None, "samples": sample_count}
-
-
-def arena_csv() -> str:
-    plan = refresh_plan_cache()
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(
-        [
-            "hour",
-            "arrival_rate_per_hour",
-            "mean_service_seconds",
-            "recommended_servers",
-            "mmc_wait_minutes",
-            "simulation_wait_minutes",
-        ]
-    )
-    for row in plan["hours"]:
-        writer.writerow(
-            [
-                row["hour"],
-                row["arrivalRate"],
-                plan["serviceSecondsMean"],
-                row["recommendedStaff"],
-                row["analyticalWaitMinutes"],
-                row["simulatedWaitMinutes"],
-            ]
+    if not OPEN_MINUTE <= now_minute < CLOSE_MINUTE:
+        return {**result, "status": "closed", "message": CLOSED_MESSAGE}
+    means = profile.service_seconds()
+    ratio = ratio_before(daily_totals(mode, zone, today), today)
+    if ratio is None:
+        result["paceNote"] = NO_RATIO
+    else:
+        key = (mode, today, len(minutes), len(paid_minutes), str(rows), tuple(means), tuple(profile.usual_staff()))
+        factor = todays_pace(
+            (*key, round(ratio, 3), int(now_minute // 2)), (minutes, paid_minutes, sched, means, now_minute, ratio)
         )
-    return output.getvalue()
+        result["payRatio"] = round(ratio, 3)
+        if factor is None:
+            result["paceNote"] = NO_FIT
+        else:
+            result.update(method="calibrated", paceFactor=factor)
+            means = [seconds / factor for seconds in means]
+    try:
+        estimate = wait_model.estimate(now_minute, minutes, sched, means)
+    except ModelLoadError as error:
+        return {**result, "status": "unavailable", "message": str(error)}
+    # The staff and admin pages show a long wait alert while the estimate is at or above the threshold.
+    return {**result, **estimate, "longWait": estimate["waitMinutes"] >= profile.waitAlertMinutes}
+
+
+def day_estimates(
+    minutes: list[float], paid_minutes: list[float], sched: dict, means: list[float], ratio: float | None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Model and pace-calibrated estimates for every entry of one day, refitted every 15 minutes."""
+    plain = wait_model.estimates_for_entries(minutes, sched, means)
+    calibrated = plain.copy()
+    if ratio is None or not len(plain):
+        return plain, calibrated
+    entries = np.asarray(minutes)
+    for block in range(OPEN_MINUTE, CLOSE_MINUTE, REFIT_MINUTES):
+        selected = (entries >= block) & (entries < block + REFIT_MINUTES)
+        if not selected.any():
+            continue
+        factor = pace.fit(minutes, paid_minutes, sched, means, block, ratio)
+        if factor is not None and factor != 1.0:
+            scaled = [seconds / factor for seconds in means]
+            calibrated[selected] = wait_model.estimates_for_entries(minutes, sched, scaled)[selected]
+    return plain, calibrated
+
+
+def summary(triples: list[tuple[float, float, float]]) -> dict:
+    """Errors of (model, calibrated, measured) triples, in minutes; bias is estimate minus measured."""
+    if not triples:
+        return {
+            "count": 0,
+            "measuredMinutes": None,
+            "estimateMinutes": None,
+            "maeMinutes": None,
+            "biasMinutes": None,
+            "calibratedMinutes": None,
+            "calibratedMaeMinutes": None,
+            "calibratedBiasMinutes": None,
+        }
+    model, calibrated, measured = (np.array(column) for column in zip(*triples, strict=True))
+    return {
+        "count": len(triples),
+        "measuredMinutes": round(float(np.mean(measured)), 2),
+        "estimateMinutes": round(float(np.mean(model)), 2),
+        "maeMinutes": round(float(np.mean(np.abs(model - measured))), 2),
+        "biasMinutes": round(float(np.mean(model - measured)), 2),
+        "calibratedMinutes": round(float(np.mean(calibrated)), 2),
+        "calibratedMaeMinutes": round(float(np.mean(np.abs(calibrated - measured))), 2),
+        "calibratedBiasMinutes": round(float(np.mean(calibrated - measured)), 2),
+    }
+
+
+def field_check() -> dict:
+    """Estimates at the door, with and without pace calibration, against waits measured at the register."""
+    profile = get_profile()
+    zone = profile.zone
+    mode = datamode.current_mode()
+    now = clock.now()
+    today = now.astimezone(zone).date()
+    means = profile.service_seconds()
+    usual = profile.usual_staff()
+    service_minutes = sum(means) / 60
+    totals = daily_totals(mode, zone, today)
+    with connection() as db:
+        since = clock.iso(now - timedelta(days=HISTORY_DAYS))
+        days = [
+            (day, entries, matches, paid, rows_for(db, mode, day))
+            for day, entries, matches, paid in matched_waits(db, mode, zone, since)
+        ]
+    rows_out: list[tuple[float, float, float, float]] = []
+    model_error = None
+    for day, entries, matches, paid, rows in days:
+        minutes = [local_minutes(moment, zone) for moment in entries]
+        paid_minutes = [local_minutes(moment, zone) for moment in paid]
+        ratio = ratio_before(totals, day)
+        key = (mode, day, len(minutes), len(paid_minutes), str(rows), tuple(means), tuple(usual), ratio)
+        with _lock:
+            cached = _day_cache.get(key)
+        try:
+            plain, calibrated = cached or day_estimates(
+                minutes, paid_minutes, wait_model.schedule(rows, usual), means, ratio
+            )
+        except ModelLoadError as error:
+            model_error = str(error)
+            break
+        if day < today:
+            # A closed day's data no longer changes.
+            with _lock:
+                _day_cache[key] = (plain, calibrated)
+        for index, wait in matches:
+            if OPEN_MINUTE <= minutes[index] < CLOSE_MINUTE:
+                # The register press ends the payment, so the measured wait includes service.
+                measured = max(0.0, wait - service_minutes)
+                rows_out.append((minutes[index], float(plain[index]), float(calibrated[index]), measured))
+    half_hours = []
+    for start in range(OPEN_MINUTE, CLOSE_MINUTE, 30):
+        selected = [row[1:] for row in rows_out if start <= row[0] < start + 30]
+        if selected:
+            half_hours.append({"start": f"{start // 60:02d}:{start % 60:02d}", **summary(selected)})
+    return {
+        "mode": mode,
+        "historyDays": HISTORY_DAYS,
+        "days": len({day for day, _, matches, _, _ in days if matches}),
+        "serviceMinutes": round(service_minutes, 2),
+        "payRatio": ratio_before(totals, today),
+        "overall": summary([row[1:] for row in rows_out]),
+        "halfHours": half_hours,
+        "simulationMaeMinutes": wait_model.SIMULATION_MAE_MINUTES,
+        "modelError": model_error,
+    }

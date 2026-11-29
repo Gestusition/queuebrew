@@ -54,8 +54,6 @@ export default defineConfig({
         QUEUEBREW_MODE: "live",
         SQLITE_PATH: join(dataDirectory, "queuebrew.sqlite3"),
         FRONTEND_ORIGIN: surfaces.admin,
-        PUSHOVER_APP_TOKEN: "",
-        PUSHOVER_USER_KEY: "",
         GOOGLE_CLIENT_ID: "",
         GOOGLE_CLIENT_SECRET: "",
         GOOGLE_DEVICE_CLIENT_ID: "",

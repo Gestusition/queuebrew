@@ -2,8 +2,6 @@ import os
 from urllib.parse import urlparse
 
 SQLITE_PATH = os.getenv("SQLITE_PATH", "/data/queuebrew.sqlite3")
-PUSHOVER_APP_TOKEN = os.getenv("PUSHOVER_APP_TOKEN", "")
-PUSHOVER_USER_KEY = os.getenv("PUSHOVER_USER_KEY", "")
 FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "http://localhost:3001")
 APP_ENV = os.getenv("APP_ENV", "development")
 DATA_MODE = os.getenv("QUEUEBREW_MODE", "live").strip().lower() or "live"
@@ -46,15 +44,9 @@ PUBLIC_ORIGINS = env_list(
     ",".join(f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (3000, 3001)),
 )
 
-RETRAIN_INTERVAL_SECONDS = env_int("RETRAIN_INTERVAL_SECONDS", 60, 5, 86400)
-MIN_TRAINING_SAMPLES = env_int("MIN_TRAINING_SAMPLES", 10, 2, 100000)
-MIN_SERVICE_SAMPLES = env_int("MIN_SERVICE_SAMPLES", 10, 1, 100000)
-BOOSTING_MIN_SAMPLES = env_int("BOOSTING_MIN_SAMPLES", 80, 10, 1000000)
 HISTORY_DAYS = env_int("HISTORY_DAYS", 30, 1, 3650)
-MAX_OCCUPANCY = env_int("MAX_OCCUPANCY", 1000, 1, 100000)
 # Largest group staff can record with one "Payment done" press (the database allows up to 50).
 MAX_PARTY_SIZE = env_int("MAX_PARTY_SIZE", 10, 1, 50)
-ALERT_COOLDOWN_MINUTES = env_int("ALERT_COOLDOWN_MINUTES", 30, 0, 1440)
 SESSION_DAYS = env_int("SESSION_DAYS", 7, 1, 90)
 # Per-minute request limits for sign-in and user actions; see ratelimit.py for the scopes.
 RATE_LIMIT_ENABLED = env_flag("RATE_LIMIT_ENABLED", True)
@@ -65,8 +57,6 @@ def validate_runtime_config() -> None:
         return
     required = {
         "SQLITE_PATH": SQLITE_PATH,
-        "PUSHOVER_APP_TOKEN": PUSHOVER_APP_TOKEN,
-        "PUSHOVER_USER_KEY": PUSHOVER_USER_KEY,
         "FRONTEND_ORIGIN": FRONTEND_ORIGIN,
     }
     required["ADMIN_EMAILS"] = ",".join(sorted(ADMIN_EMAILS))

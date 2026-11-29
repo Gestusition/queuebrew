@@ -6,6 +6,8 @@
 .subtitle { margin: 7px 0 39px; color: #5f6b7d; font-size: 14px; }
 .error { margin: 16px 0; color: #b55564; font-size: 13px; }
 .notice { max-width: 720px; margin: 0 0 16px; color: #5f6b7a; font-size: 13px; }
+.longWait { display: flex; flex-direction: column; gap: 4px; max-width: 720px; margin: 0 0 16px; padding: 14px 18px; border: 1px solid #e8b4bc; border-left: 4px solid #b3384c; border-radius: 14px; background: #fff6f7; color: #7d2533; font-size: 13px; line-height: 1.45; }
+.longWait strong { font-size: 16px; font-weight: 700; }
 .panel { display: flex; flex-direction: column; gap: 18px; max-width: 720px; padding: 24px; border: 1px solid #dedede; border-radius: 25px; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
 .panel h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .party { display: flex; align-items: center; justify-content: space-between; gap: 16px; }

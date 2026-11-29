@@ -1,12 +1,12 @@
 import { type CafeteriaProfile, profileHours, WEEKDAYS } from "@queuebrew/shared/cafeteria";
-import type { Dashboard, HeatCell, Plan } from "./types";
+import type { Dashboard, HeatCell, ModelCheck } from "./types";
 
 function minutesOf(clock: string): number {
   const [hours, minutes] = clock.split(":").map(Number);
   return hours * 60 + minutes;
 }
 
-// Share of the day's customers expected to arrive within each clock hour.
+// Share of the day's customers expected to enter within each clock hour.
 export function hourlyArrivalShare(profile: CafeteriaProfile, hour: number): number {
   const total = profile.arrivalIntervals.reduce((sum, interval) => sum + interval.weight, 0);
   if (!total) return 0;
@@ -24,85 +24,72 @@ function customersOn(profile: CafeteriaProfile, date: Date): number {
   return profile.dailyCustomers[WEEKDAYS[(date.getDay() + 6) % 7]];
 }
 
-function averageServiceSeconds(profile: CafeteriaProfile): number {
-  return Math.max(...profile.stations.map((station) =>
-    station.wetServiceSeconds === null
-      ? station.serviceSeconds
-      : station.serviceSeconds * (1 - profile.wetShare) + station.wetServiceSeconds * profile.wetShare));
+function isoDay(date: Date): string {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
 }
 
 // Browser-only sample data shaped by the cafeteria profile. It is never sent to the API.
 export function demoDashboard(profile: CafeteriaProfile): Dashboard {
-  const hours = profileHours(profile);
-  const peakShare = Math.max(...hours.map((hour) => hourlyArrivalShare(profile, hour)), 0.0001);
-  const peakOccupancy = Math.round(profile.occupancyAlertThreshold * 1.05);
   const heatmap: HeatCell[] = [];
-  let busiestDay = 1;
-  for (let daysAgo = 29; daysAgo >= 0; daysAgo--) {
-    const date = new Date();
-    date.setDate(date.getDate() - daysAgo);
-    busiestDay = Math.max(busiestDay, customersOn(profile, date));
-  }
   for (let daysAgo = 29; daysAgo >= 0; daysAgo--) {
     const date = new Date();
     date.setDate(date.getDate() - daysAgo);
     const customers = customersOn(profile, date);
     if (!customers) continue;
-    const day = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
-    const trend = daysAgo < 7 ? 1.08 : 0.92;
-    for (const hour of hours) {
-      const shape = hourlyArrivalShare(profile, hour) / peakShare;
-      const occupancy = Math.max(1, Math.round(peakOccupancy * shape * customers / busiestDay * trend + 2 * Math.cos(daysAgo * 0.9 + hour)));
-      heatmap.push({ day, hour, occupancy });
+    const trend = daysAgo < 7 ? 1.06 : 0.94;
+    for (const hour of profileHours(profile)) {
+      const expected = customers * hourlyArrivalShare(profile, hour) * trend;
+      const entries = Math.max(0, Math.round(expected * (1 + 0.08 * Math.sin(daysAgo * 1.7 + hour))));
+      if (entries) heatmap.push({ day: isoDay(date), hour, entries });
     }
   }
-  const today = heatmap.at(-1)?.day;
-  const todayCells = heatmap.filter((cell) => cell.day === today);
-  const current = todayCells[Math.floor(todayCells.length / 2)]?.occupancy ?? peakOccupancy;
+  const today = heatmap.filter((cell) => cell.day === heatmap.at(-1)?.day);
+  const entriesToday = today.slice(0, Math.ceil(today.length / 2)).reduce((sum, cell) => sum + cell.entries, 0);
   return {
-    occupancy: current,
-    arrivals: 18,
-    departures: 12,
-    todayArrivals: customersOn(profile, new Date()) || busiestDay,
-    recordedAt: new Date().toISOString(),
-    dataSource: "demo",
     hasData: true,
-    prediction: {
-      waitMinutes: current * averageServiceSeconds(profile) / 60,
-      recommendedStaff: Math.min(profile.maxServers, 2),
-      validationMae: 1.5,
-      trainingSamples: 380,
-      trainedAt: new Date().toISOString(),
+    lastEntryAt: new Date().toISOString(),
+    dataSource: "demo",
+    estimate: {
+      status: "ready",
+      message: null,
+      entriesToday,
+      entriesLast15: 41,
+      entriesLast30: 86,
+      paidToday: Math.round(entriesToday * 0.93),
+      waitMinutes: 6.4,
+      fluidWaitMinutes: 5.8,
+      waitAlertMinutes: profile.waitAlertMinutes,
+      longWait: 6.4 >= profile.waitAlertMinutes,
+      method: "calibrated",
+      paceFactor: 0.92,
+      payRatio: 0.96,
+      paceNote: null,
+      staff: { soup: 1, main: 2, payment: 1 },
+      outOfRange: [],
     },
-    trend: todayCells.map((cell) => ({ label: `${String(cell.hour).padStart(2, "0")}:00`, occupancy: cell.occupancy })),
     heatmap,
-    notificationsEnabled: false,
-    alertThreshold: profile.occupancyAlertThreshold,
   };
 }
 
-export function demoPlan(profile: CafeteriaProfile): Plan {
-  const serviceSeconds = averageServiceSeconds(profile);
-  const servicePerHour = 3600 / serviceSeconds;
-  const customers = Math.max(...Object.values(profile.dailyCustomers));
-  const rows = profileHours(profile).map((hour) => {
-    const arrivalRate = customers * hourlyArrivalShare(profile, hour);
-    const staff = Math.min(profile.maxServers, Math.max(1, Math.ceil(arrivalRate / servicePerHour / profile.maxUtilization)));
-    const utilization = arrivalRate / (staff * servicePerHour);
-    const wait = utilization > 0 ? Math.min(profile.targetWaitMinutes, 60 * utilization / (staff * servicePerHour * (1 - Math.min(utilization, 0.95)))) : 0;
-    return {
-      hour,
-      arrivalRate,
-      recommendedStaff: staff,
-      analyticalWaitMinutes: wait,
-      simulatedWaitMinutes: wait * 1.08,
-    };
+export function demoModelCheck(): ModelCheck {
+  const row = (start: string, count: number, measured: number, model: number, calibrated: number) => ({
+    start, count, measuredMinutes: measured, estimateMinutes: model, maeMinutes: Math.abs(model - measured) + 0.5,
+    biasMinutes: model - measured, calibratedMinutes: calibrated, calibratedMaeMinutes: Math.abs(calibrated - measured) + 0.4,
+    calibratedBiasMinutes: calibrated - measured,
   });
-  const shifts: Plan["shifts"] = [];
-  for (const row of rows) {
-    const last = shifts.at(-1);
-    if (last && last.staff === row.recommendedStaff && last.endHour === row.hour) last.endHour = row.hour + 1;
-    else shifts.push({ startHour: row.hour, endHour: row.hour + 1, staff: row.recommendedStaff });
-  }
-  return { status: "ready", serviceSecondsMean: serviceSeconds, maxServers: profile.maxServers, hours: rows, shifts };
+  const halfHours = [row("11:30", 34, 1.1, 1.3, 1.2), row("12:00", 58, 7.9, 6.2, 7.5), row("12:30", 41, 6.3, 5.1, 6.0), row("13:00", 22, 1.4, 1.5, 1.4)];
+  return {
+    mode: "live",
+    historyDays: 30,
+    days: 3,
+    serviceMinutes: 0.8,
+    payRatio: 0.96,
+    overall: {
+      count: 155, measuredMinutes: 4.9, estimateMinutes: 4.2, maeMinutes: 1.6, biasMinutes: -0.7,
+      calibratedMinutes: 4.7, calibratedMaeMinutes: 1.1, calibratedBiasMinutes: -0.2,
+    },
+    halfHours,
+    simulationMaeMinutes: 0.503,
+    modelError: null,
+  };
 }

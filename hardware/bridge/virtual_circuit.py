@@ -1,14 +1,15 @@
 """Virtual QueueBrew circuit for simulation mode.
 
-It stands in for the Arduino and its two HC-SR04 sensors. Customers arrive with a
-time-varying Poisson process shaped by the cafeteria profile, pass the service
-stations in order (for example soup and rice, main dish, payment), and leave. The
-entrance sensor reports each arrival and the exit sensor reports each departure,
-with configurable missed and double counts. When a customer leaves the last station
-(the register), the circuit also records a payment, as staff would with "Payment done";
-payments are not affected by the sensor miss and double-count rates. Arrival shares, weekday demand, wet
-dish share, and station staffing come from the cafeteria profile, whose defaults
-follow the Industrial Engineering hand-off (Arena-style discrete-event model).
+It stands in for the Arduino and the door counter. Customers arrive with a time-varying
+Poisson process shaped by the cafeteria profile, and the door sensor reports each entry, with
+configurable missed and double counts. Everyone who enters joins the serving line (soup and
+rice, main dish, payment), as the wait model assumes. When a customer leaves the register,
+the circuit records a payment, as staff would with "Payment done"; payments are not affected
+by the sensor error rates. Exits through the door are not simulated: the wait model does not
+use them. Station service times are gamma distributed with the profile's measured mean and
+standard deviation. Each station has its usual staff from the profile, except where the
+simulated day's shift plan says otherwise; a staff member who goes off shift finishes the
+current customer.
 """
 
 import heapq
@@ -20,7 +21,6 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-GAMMA_SHAPE = 4.0  # Service-time coefficient of variation 0.5: steadier than exponential.
 
 
 def minutes_of(clock: str) -> int:
@@ -30,18 +30,13 @@ def minutes_of(clock: str) -> int:
 
 @dataclass
 class Station:
-    name: str
-    servers: int
+    id: str
     service_seconds: float
-    wet_service_seconds: float | None
+    service_sd_seconds: float
+    usual_staff: int = 1
+    staff: int = 1
     busy: int = 0
     queue: deque = field(default_factory=deque)
-
-
-@dataclass
-class Customer:
-    wet: bool
-    station: int = 0
 
 
 class VirtualCircuit:
@@ -50,23 +45,28 @@ class VirtualCircuit:
         self.sequence = itertools.count()
         self.events: list = []
         self.clock: datetime | None = None
-        self.in_system: set[int] = set()
-        self.customers: dict[int, Customer] = {}
+        self.in_line: set[int] = set()
+        self.plan: list[dict] = []
         # Register payment times (party size 1) not yet taken by the bridge.
         self.payments: list[datetime] = []
         self.apply_profile(profile)
 
     def apply_profile(self, profile: dict) -> None:
-        """Update demand and staffing; customers already in line keep their place."""
+        """Update demand and service times; customers already in line keep their place."""
         self.profile = profile
         self.zone = ZoneInfo(profile["timezone"])
-        old = {station.name: station for station in getattr(self, "stations", [])}
+        old = {station.id: station for station in getattr(self, "stations", [])}
         self.stations = []
         for item in profile["stations"]:
-            station = Station(item["name"], int(item["servers"]), float(item["serviceSeconds"]), item["wetServiceSeconds"])
-            if item["name"] in old:
-                station.busy, station.queue = old[item["name"]].busy, old[item["name"]].queue
+            station = Station(
+                item["id"], float(item["serviceSeconds"]), float(item["serviceSdSeconds"]), int(item["staff"])
+            )
+            if item["id"] in old:
+                previous = old[item["id"]]
+                station.staff, station.busy, station.queue = previous.staff, previous.busy, previous.queue
             self.stations.append(station)
+        if self.clock is not None:
+            self.restaff(self.clock)
 
     # Demand -----------------------------------------------------------------------------
 
@@ -91,8 +91,10 @@ class VirtualCircuit:
         total = sum(item["weight"] for item in intervals)
         if customers <= 0 or total <= 0:
             return 0.0
-        return max(customers * item["weight"] / total / ((minutes_of(item["end"]) - minutes_of(item["start"])) * 60)
-                   for item in intervals)
+        return max(
+            customers * item["weight"] / total / ((minutes_of(item["end"]) - minutes_of(item["start"])) * 60)
+            for item in intervals
+        )
 
     def next_arrival(self, after: datetime) -> datetime | None:
         """Thinning: draw at the day's peak rate and keep each draw with probability rate/peak."""
@@ -100,7 +102,9 @@ class VirtualCircuit:
         for _ in range(100000):
             local = moment.astimezone(self.zone)
             peak = self.peak_rate(moment)
-            day_end = (local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).astimezone(self.zone)
+            day_end = (local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).astimezone(
+                self.zone
+            )
             if peak <= 0:
                 moment = day_end
                 continue
@@ -111,6 +115,34 @@ class VirtualCircuit:
                 return moment
         return None
 
+    # Shift plan -------------------------------------------------------------------------
+
+    def staff_at(self, station: Station, moment: datetime) -> int:
+        local = moment.astimezone(self.zone)
+        minute = local.hour * 60 + local.minute + local.second / 60
+        for row in self.plan:
+            if row["station"] == station.id and minutes_of(row["start"]) <= minute < minutes_of(row["end"]):
+                return int(row["staff"])
+        return station.usual_staff
+
+    def set_plan(self, rows: list[dict]) -> None:
+        """Staff the stations from the shift plan of the day the circuit clock is on."""
+        self.plan = list(rows)
+        if self.clock is None:
+            return
+        self.restaff(self.clock)
+        midnight = self.clock.astimezone(self.zone).replace(hour=0, minute=0, second=0, microsecond=0)
+        changes = {midnight + timedelta(minutes=minutes_of(row[key])) for row in self.plan for key in ("start", "end")}
+        for moment in sorted(changes):
+            if moment > self.clock:
+                self.schedule(moment, "shift")
+
+    def restaff(self, moment: datetime) -> None:
+        for index, station in enumerate(self.stations):
+            station.staff = self.staff_at(station, moment)
+            while station.queue and station.busy < station.staff:
+                self.start_service(moment, index, station.queue.popleft())
+
     # Engine -----------------------------------------------------------------------------
 
     def schedule(self, moment: datetime, kind: str, customer: int | None = None, station: int | None = None) -> None:
@@ -118,77 +150,71 @@ class VirtualCircuit:
 
     def reset(self, start: datetime) -> None:
         self.events.clear()
-        self.in_system.clear()
-        self.customers.clear()
+        self.in_line.clear()
         for station in self.stations:
             station.busy = 0
             station.queue.clear()
         self.clock = start
+        self.set_plan([])
         arrival = self.next_arrival(start)
         if arrival is not None:
             self.schedule(arrival, "arrival")
 
-    def service_time(self, station: Station, customer: Customer) -> float:
-        mean = station.wet_service_seconds if customer.wet and station.wet_service_seconds else station.service_seconds
-        return self.random.gammavariate(GAMMA_SHAPE, mean / GAMMA_SHAPE)
+    def service_time(self, station: Station) -> float:
+        mean, sd = station.service_seconds, station.service_sd_seconds
+        if sd <= 0:
+            return mean
+        shape = (mean / sd) ** 2
+        return self.random.gammavariate(shape, mean / shape)
 
     def start_service(self, moment: datetime, index: int, customer_id: int) -> None:
         station = self.stations[index]
         station.busy += 1
-        seconds = self.service_time(station, self.customers[customer_id])
-        self.schedule(moment + timedelta(seconds=seconds), "done", customer_id, index)
+        self.schedule(moment + timedelta(seconds=self.service_time(station)), "done", customer_id, index)
 
     def enter_station(self, moment: datetime, index: int, customer_id: int) -> None:
         station = self.stations[index]
-        self.customers[customer_id].station = index
-        if station.busy < station.servers:
+        if station.busy < station.staff:
             self.start_service(moment, index, customer_id)
         else:
             station.queue.append(customer_id)
 
-    def sensor(self, moment: datetime, arrivals: int, departures: int) -> list[tuple[datetime, int, int]]:
+    def sensor(self, moment: datetime) -> list[datetime]:
         roll = self.random.random()
         if roll < self.profile["sensorMissRate"]:
             return []
         if roll < self.profile["sensorMissRate"] + self.profile["sensorDoubleCountRate"]:
-            return [(moment, arrivals, departures), (moment, arrivals, departures)]
-        return [(moment, arrivals, departures)]
+            return [moment, moment]
+        return [moment]
 
-    def advance(self, until: datetime) -> list[tuple[datetime, int, int]]:
-        """Process events up to `until` and return (time, arrivals, departures) sensor readings."""
-        readings: list[tuple[datetime, int, int]] = []
+    def advance(self, until: datetime) -> list[datetime]:
+        """Process events up to `until` and return the door entries the sensor reported."""
+        entries: list[datetime] = []
         while self.events and self.events[0][0] <= until:
             moment, _, kind, customer_id, index = heapq.heappop(self.events)
             if kind == "arrival":
                 customer_id = next(self.sequence)
-                self.customers[customer_id] = Customer(wet=self.random.random() < self.profile["wetShare"])
-                self.in_system.add(customer_id)
-                readings += self.sensor(moment, 1, 0)
+                self.in_line.add(customer_id)
+                entries += self.sensor(moment)
                 self.enter_station(moment, 0, customer_id)
                 following = self.next_arrival(moment)
                 if following is not None:
                     self.schedule(following, "arrival")
+            elif kind == "shift":
+                self.restaff(moment)
             else:
                 station = self.stations[index] if index < len(self.stations) else None
                 if station is not None:
                     station.busy = max(0, station.busy - 1)
-                    if station.queue:
+                    if station.queue and station.busy < station.staff:
                         self.start_service(moment, index, station.queue.popleft())
                 if index + 1 < len(self.stations):
                     self.enter_station(moment, index + 1, customer_id)
                 else:
-                    self.in_system.discard(customer_id)
-                    self.customers.pop(customer_id, None)
+                    self.in_line.discard(customer_id)
                     self.payments.append(moment)
-                    readings += self.sensor(moment, 0, 1)
         self.clock = max(self.clock or until, until)
-        return readings
-
-    def close_day(self, moment: datetime) -> list[tuple[datetime, int, int]]:
-        """Everyone still inside leaves when the day ends or the clock jumps."""
-        readings = [(moment, 0, 1) for _ in self.in_system]
-        self.reset(moment)
-        return readings
+        return entries
 
     def take_payments(self) -> list[datetime]:
         """Return and clear the payments recorded since the last call."""
@@ -196,5 +222,5 @@ class VirtualCircuit:
         return payments
 
     @property
-    def people_inside(self) -> int:
-        return len(self.in_system)
+    def people_in_line(self) -> int:
+        return len(self.in_line)

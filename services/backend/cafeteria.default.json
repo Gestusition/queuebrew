@@ -1,8 +1,8 @@
 {
   "name": "Cafeteria",
   "timezone": "Europe/Istanbul",
-  "openHour": 11,
-  "closeHour": 15,
+  "openTime": "11:30",
+  "closeTime": "15:00",
   "periods": [
     { "label": "Opening", "startHour": 11, "endHour": 12 },
     { "label": "Peak", "startHour": 12, "endHour": 13 },
@@ -25,17 +25,12 @@
     "saturday": 0,
     "sunday": 0
   },
-  "wetShare": 0.4,
-  "menuCategories": ["standard", "special"],
   "stations": [
-    { "id": "soup", "name": "Soup and rice", "servers": 1, "serviceSeconds": 12, "wetServiceSeconds": null },
-    { "id": "main", "name": "Main dish", "servers": 1, "serviceSeconds": 15, "wetServiceSeconds": 24 },
-    { "id": "payment", "name": "Payment", "servers": 1, "serviceSeconds": 10, "wetServiceSeconds": null }
+    { "id": "soup", "name": "Soup and rice", "serviceSeconds": 14.82, "serviceSdSeconds": 2.69, "staff": 1 },
+    { "id": "main", "name": "Main dish", "serviceSeconds": 19.26, "serviceSdSeconds": 4.0, "staff": 1 },
+    { "id": "payment", "name": "Payment", "serviceSeconds": 13.62, "serviceSdSeconds": 6.85, "staff": 1 }
   ],
-  "occupancyAlertThreshold": 35,
-  "targetWaitMinutes": 10,
-  "maxUtilization": 0.85,
-  "maxServers": 12,
+  "waitAlertMinutes": 10,
   "sensorMissRate": 0.01,
   "sensorDoubleCountRate": 0.005
 }

@@ -2,12 +2,13 @@
 
 Staff press "Payment done" once for each customer or group that pays at the register, and the
 virtual circuit posts the same events in simulation mode. Payments are matched first in, first
-out to the entrance counts of the same local day: each paying person consumes the earliest
-arrival not yet served, so the time from that arrival to the payment is one measured wait.
+out to the door entries of the same local day: each paying person consumes the earliest entry
+not yet served, so the time from that entry to the payment is one measured wait. The wait model
+does not train on these; they check its estimates (model.field_check).
 """
 
-from collections import defaultdict, deque
-from datetime import datetime, timedelta, tzinfo
+from collections import defaultdict
+from datetime import date, datetime, timedelta, tzinfo
 from uuid import UUID
 
 import clock
@@ -20,12 +21,13 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from ratelimit import STAFF_WRITE, by_user
+from shifts import day_start
 
 router = APIRouter()
 limit_staff_write = by_user(STAFF_WRITE, require_user)
 UNDO_WINDOW = timedelta(minutes=2)
 MAX_WAIT_MINUTES = 180.0
-MAX_SERVICE_SECONDS = 3600.0
+IDLE_GAP = timedelta(minutes=3)
 MAX_SIMULATION_BATCH = 10000
 
 
@@ -112,24 +114,24 @@ def undo_payment(user: dict = Depends(require_staff)):
 
 @router.get("/api/payments/today")
 def payments_today(user: dict = Depends(require_staff)):
-    # Imported here: observations imports model, which imports this module.
-    from observations import current_occupancy, local_day_start
+    # Imported here: model imports this module for matched_waits.
+    from model import current_estimate
 
     mode = datamode.current_mode()
     now = clock.now()
+    estimate = current_estimate(now)
     with connection() as db:
         summary = db.execute(
             """SELECT COUNT(*) AS payments, COALESCE(SUM(party_size), 0) AS people, MAX(paid_at) AS last_paid
                FROM payments WHERE mode = ? AND paid_at >= ?""",
-            (mode, local_day_start(now)),
+            (mode, clock.iso(day_start(now))),
         ).fetchone()
-        occupancy = current_occupancy(db, now)
         latest = _latest_own_payment(db, user["email"], mode)
     return {
         "payments": int(summary["payments"]),
         "peopleServed": int(summary["people"]),
         "lastPaymentAt": as_utc(summary["last_paid"]),
-        "occupancy": occupancy,
+        **{key: estimate[key] for key in ("waitMinutes", "waitAlertMinutes", "longWait")},
         "undoAvailable": _undoable(latest),
         "maxPartySize": MAX_PARTY_SIZE,
         "mode": mode,
@@ -158,17 +160,17 @@ def add_simulated_payments(batch: SimulatedPayments):
     return JSONResponse({"inserted": inserted}, status_code=201)
 
 
-def measured_waits(
+def matched_waits(
     db, mode: str, zone: tzinfo, since: str | None = None
-) -> tuple[list[tuple[datetime, int, float]], list[float]]:
-    """Waits and service times derived from payments matched FIFO to entrance arrivals.
+) -> list[tuple[date, list[datetime], list[tuple[int, float]], list[datetime]]]:
+    """Payments matched first in, first out to the door entries of their local day.
 
-    Returns `(waits, service_seconds)`. Each wait is `(arrived_at, queue_at_arrival, minutes)`:
-    a row with `arrivals=k` gives k arrivals at its `recorded_at`, and the queue at arrival is the
-    occupancy before that row. Each payment consumes `party_size` arrivals in order. Counts restart
-    each local day, and a day stops matching once its arrivals run out. Service seconds per
-    customer come from the gap to the previous payment, divided by the party size, but only when
-    the payer arrived before that previous payment, so the register was busy the whole time.
+    Returns one `(day, entries, matches, paid)` per day with payments: `entries` are that day's
+    door entries (one per person, in order) up to its last payment, each match is
+    `(entry index, minutes from entry to payment)`, and `paid` has one time per paying person.
+    Each payment consumes `party_size` entries. When the register has been idle for
+    `IDLE_GAP_MINUTES`, anyone who entered before the previous payment and is still unmatched is
+    skipped: they did not queue, or their press was missed, and would shift every later match.
     """
     payments = db.execute(
         """SELECT paid_at, party_size FROM payments
@@ -177,47 +179,44 @@ def measured_waits(
         (mode, since, since),
     ).fetchall()
     if not payments:
-        return [], []
+        return []
     first = datetime.fromisoformat(payments[0]["paid_at"]).astimezone(zone)
-    first_day = clock.iso(first.replace(hour=0, minute=0, second=0, microsecond=0))
     observations = db.execute(
-        """SELECT recorded_at, arrivals, occupancy FROM observations
-           WHERE source = ? AND recorded_at >= ? AND recorded_at <= ?
+        """SELECT recorded_at, arrivals FROM observations
+           WHERE source = ? AND arrivals > 0 AND recorded_at >= ? AND recorded_at <= ?
            ORDER BY recorded_at, id""",
-        (datamode.SOURCES[mode], first_day, payments[-1]["paid_at"]),
+        (
+            datamode.SOURCES[mode],
+            clock.iso(first.replace(hour=0, minute=0, second=0, microsecond=0)),
+            payments[-1]["paid_at"],
+        ),
     ).fetchall()
 
-    arrivals: dict = defaultdict(deque)
-    previous_occupancy: dict = defaultdict(int)
+    entries: dict[date, list[datetime]] = defaultdict(list)
     for row in observations:
         moment = datetime.fromisoformat(row["recorded_at"])
-        day = moment.astimezone(zone).date()
-        arrivals[day].extend([(moment, previous_occupancy[day])] * int(row["arrivals"]))
-        previous_occupancy[day] = int(row["occupancy"])
-
-    by_day: dict = defaultdict(list)
+        entries[moment.astimezone(zone).date()].extend([moment] * int(row["arrivals"]))
+    by_day: dict[date, list[tuple[datetime, int]]] = defaultdict(list)
     for row in payments:
         moment = datetime.fromisoformat(row["paid_at"])
         by_day[moment.astimezone(zone).date()].append((moment, int(row["party_size"])))
 
-    waits: list[tuple[datetime, int, float]] = []
-    service: list[float] = []
+    result = []
     for day, day_payments in sorted(by_day.items()):
-        line = arrivals.get(day, deque())
-        previous_paid = None
+        line = entries.get(day, [])
+        matches: list[tuple[int, float]] = []
+        served = 0
+        previous = None
         for paid_at, party_size in day_payments:
-            first_arrival = None
-            for _ in range(min(party_size, len(line))):
-                arrived_at, queue = line.popleft()
-                first_arrival = first_arrival or arrived_at
-                minutes = (paid_at - arrived_at).total_seconds() / 60
+            if previous is not None and paid_at - previous >= IDLE_GAP:
+                while served < len(line) and line[served] <= previous:
+                    served += 1
+            previous = paid_at
+            for index in range(served, min(served + party_size, len(line))):
+                minutes = (paid_at - line[index]).total_seconds() / 60
                 if 0 <= minutes <= MAX_WAIT_MINUTES:
-                    waits.append((arrived_at, queue, minutes))
-            if first_arrival is None:
-                break  # Arrivals ran out: the entrance sensor missed people or payments ran ahead.
-            if previous_paid is not None and first_arrival <= previous_paid:
-                seconds = (paid_at - previous_paid).total_seconds() / party_size
-                if 0 < seconds <= MAX_SERVICE_SECONDS:
-                    service.append(seconds)
-            previous_paid = paid_at
-    return waits, service
+                    matches.append((index, minutes))
+            served = min(served + party_size, len(line))
+        paid = [moment for moment, party_size in day_payments for _ in range(party_size)]
+        result.append((day, line, matches, paid))
+    return result

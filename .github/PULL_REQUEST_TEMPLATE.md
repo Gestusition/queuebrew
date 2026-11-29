@@ -15,7 +15,7 @@
 ## Scope
 
 - [ ] Web app (dashboard, staff, styling)
-- [ ] FastAPI (observations, payments, predictions, notifications)
+- [ ] FastAPI (observations, payments, shift plans, wait estimate)
 - [ ] SQLite schema or data handling
 - [ ] Arduino firmware
 - [ ] Serial bridge
@@ -30,15 +30,15 @@
 - [ ] Web build (`bun run build` from the repository root)
 - [ ] Backend Ruff check and format check
 - [ ] Backend syntax and import checks
-- [ ] Relevant payment, sensor, prediction, or notification flow checked manually
+- [ ] Relevant payment, sensor, shift plan, or wait estimate flow checked manually
 - [ ] Docker image builds, when Docker or deployment configuration changed
-- [ ] Real hardware, browser push, Pushover, or Arena validation, when relevant
+- [ ] Real hardware or wait estimate validation against stopwatch pairs, when relevant
 
 **Checks not run or validation still needed:**
 
 ## Security and Privacy
 
-<!-- Note changes to sensor/staff keys, SQLite data, network origins, notification subscriptions, or external services. Otherwise write "No impact." -->
+<!-- Note changes to sensor/staff keys, SQLite data, network origins, or external services. Otherwise write "No impact." -->
 
 No impact.
 

@@ -5,6 +5,7 @@ import re
 from itertools import pairwise
 from pathlib import Path
 from threading import Lock
+from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from database import connection, utc_now
@@ -13,7 +14,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 DEFAULTS_PATH = Path(__file__).with_name("cafeteria.default.json")
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 CLOCK = re.compile(r"([01]\d|2[0-3]):[0-5]\d\Z")
-SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,31}\Z")
 
 
 def minutes_of(clock: str) -> int:
@@ -55,39 +55,39 @@ class ArrivalInterval(BaseModel):
 
 
 class Station(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    id: str
-    name: str = Field(min_length=1, max_length=40)
-    servers: int = Field(ge=1, le=20)
-    serviceSeconds: float = Field(gt=0, le=3600)
-    wetServiceSeconds: float | None = Field(default=None, gt=0, le=3600)
+    """One station of the serving line."""
 
-    @field_validator("id")
-    @classmethod
-    def slug(cls, value: str) -> str:
-        if not SLUG.fullmatch(value):
-            raise ValueError("Use lowercase letters, digits, and dashes")
-        return value
+    model_config = ConfigDict(extra="forbid")
+    id: Literal["soup", "main", "payment"]
+    name: str = Field(min_length=1, max_length=40)
+    serviceSeconds: float = Field(gt=0, le=600)
+    serviceSdSeconds: float = Field(ge=0, le=600)
+    # Staff serving here when the day's shift plan has no row for the time.
+    staff: int = Field(ge=1, le=6, strict=True)
 
 
 class Profile(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=60)
     timezone: str
-    openHour: int = Field(ge=0, le=23)
-    closeHour: int = Field(ge=1, le=24)
+    # Service opens and closes at these local times (HH:MM).
+    openTime: str
+    closeTime: str
     periods: list[Period] = Field(min_length=1, max_length=8)
     arrivalIntervals: list[ArrivalInterval] = Field(min_length=1, max_length=48)
     dailyCustomers: dict[str, int]
-    wetShare: float = Field(ge=0, le=1)
-    menuCategories: list[str] = Field(min_length=1, max_length=8)
-    stations: list[Station] = Field(min_length=1, max_length=8)
-    occupancyAlertThreshold: int = Field(ge=1, le=1000)
-    targetWaitMinutes: float = Field(gt=0, le=180)
-    maxUtilization: float = Field(gt=0, lt=1)
-    maxServers: int = Field(ge=1, le=50)
+    # The wait model has these three stations, in this order.
+    stations: list[Station] = Field(min_length=3, max_length=3)
+    waitAlertMinutes: float = Field(gt=0, le=180)
     sensorMissRate: float = Field(ge=0, le=0.5)
     sensorDoubleCountRate: float = Field(ge=0, le=0.5)
+
+    @field_validator("openTime", "closeTime")
+    @classmethod
+    def clock_time(cls, value: str) -> str:
+        if not CLOCK.fullmatch(value):
+            raise ValueError("Use HH:MM")
+        return value
 
     @field_validator("timezone")
     @classmethod
@@ -105,19 +105,12 @@ class Profile(BaseModel):
             raise ValueError("Give a customer count from 0 to 100000 for every weekday")
         return {day: value[day] for day in WEEKDAYS}
 
-    @field_validator("menuCategories")
-    @classmethod
-    def unique_categories(cls, value: list[str]) -> list[str]:
-        if len(set(value)) != len(value) or any(not SLUG.fullmatch(item) for item in value):
-            raise ValueError("Menu categories must be unique lowercase slugs")
-        return value
-
     @model_validator(mode="after")
     def consistent(self):
-        if self.closeHour <= self.openHour:
-            raise ValueError("Closing hour must be after opening hour")
-        if len({station.id for station in self.stations}) != len(self.stations):
-            raise ValueError("Station ids must be unique")
+        if minutes_of(self.closeTime) <= minutes_of(self.openTime):
+            raise ValueError("Closing time must be after opening time")
+        if [station.id for station in self.stations] != ["soup", "main", "payment"]:
+            raise ValueError("Stations must be soup, main, and payment, in that order")
         intervals = sorted(self.arrivalIntervals, key=lambda item: minutes_of(item.start))
         for previous, current in pairwise(intervals):
             if minutes_of(current.start) < minutes_of(previous.end):
@@ -131,8 +124,11 @@ class Profile(BaseModel):
     def zone(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
 
-    def hours(self) -> list[int]:
-        return list(range(self.openHour, self.closeHour))
+    def service_seconds(self) -> list[float]:
+        return [station.serviceSeconds for station in self.stations]
+
+    def usual_staff(self) -> list[int]:
+        return [station.staff for station in self.stations]
 
 
 _lock = Lock()

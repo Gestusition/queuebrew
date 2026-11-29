@@ -5,18 +5,20 @@ from contextlib import asynccontextmanager
 import datamode
 import model
 import simulation
-from auth import ensure_bootstrap_admins, limit_admin_write, require_admin, require_staff
+import wait_model
+from auth import ensure_bootstrap_admins, limit_admin_write, require_admin
 from auth import router as auth_router
 from cafeteria import Profile, get_profile, save_profile
-from config import FRONTEND_ORIGIN, RETRAIN_INTERVAL_SECONDS, validate_runtime_config
+from config import FRONTEND_ORIGIN, validate_runtime_config
 from database import initialize_database
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse
 from observations import limit_heavy_read
 from observations import router as observations_router
 from payments import router as payments_router
+from shifts import router as shifts_router
 
 
 class IdleCircuitLogFilter(logging.Filter):
@@ -33,14 +35,23 @@ class IdleCircuitLogFilter(logging.Filter):
 logging.getLogger("uvicorn.access").addFilter(IdleCircuitLogFilter())
 
 
-async def periodic_retraining() -> None:
-    while True:
-        await asyncio.sleep(RETRAIN_INTERVAL_SECONDS)
-        try:
-            await asyncio.to_thread(model.retrain)
-            await asyncio.to_thread(model.refresh_plan_cache)
-        except Exception as error:
-            print(f"Model retraining failed: {error}", flush=True)
+def warm_up_wait_model() -> None:
+    """Load the model file and run one estimate, so the first dashboard request is not slow."""
+    try:
+        model.current_estimate()
+        profile = get_profile()
+        sched = wait_model.schedule([], profile.usual_staff())
+        wait_model.estimate(wait_model.OPEN_MINUTE, [], sched, profile.service_seconds())
+    except wait_model.ModelLoadError as error:
+        print(f"Wait estimates are unavailable: {error}", flush=True)
+
+
+async def warm_register_check() -> None:
+    """Compute the register check of closed days once, so the Model page opens quickly."""
+    try:
+        await asyncio.to_thread(model.field_check)
+    except Exception as error:
+        print(f"Register check warm-up failed: {error}", flush=True)
 
 
 @asynccontextmanager
@@ -48,9 +59,8 @@ async def lifespan(_: FastAPI):
     validate_runtime_config()
     initialize_database()
     ensure_bootstrap_admins()
-    await asyncio.to_thread(model.retrain)
-    await asyncio.to_thread(model.refresh_plan_cache)
-    tasks = [asyncio.create_task(periodic_retraining()), asyncio.create_task(simulation.run_clock())]
+    await asyncio.to_thread(warm_up_wait_model)
+    tasks = [asyncio.create_task(simulation.run_clock()), asyncio.create_task(warm_register_check())]
     try:
         yield
     finally:
@@ -77,6 +87,7 @@ app.include_router(auth_router)
 app.include_router(simulation.router)
 app.include_router(observations_router)
 app.include_router(payments_router)
+app.include_router(shifts_router)
 
 
 @app.exception_handler(HTTPException)
@@ -98,7 +109,7 @@ async def validation_error(request: Request, error: RequestValidationError):
             return PlainTextResponse("Invalid settings\n" + "\n".join(messages) + "\n", status_code=400)
         detail = (
             "Invalid observation"
-            if path == "/api/observations"
+            if path in ("/api/observations", "/api/simulation/observations")
             else "Invalid payment"
             if path.startswith(("/api/payments", "/api/simulation/payments"))
             else "Invalid request"
@@ -112,49 +123,17 @@ def api_health():
     return {"status": "ok"}
 
 
-@app.get("/health")
-def model_health():
-    return model.model_health()
-
-
 @app.get("/api/config")
 def cafeteria_config():
     return {"profile": get_profile().model_dump(), "mode": datamode.current_mode()}
 
 
 @app.post("/api/admin/config", dependencies=[Depends(limit_admin_write)])
-async def update_cafeteria_config(profile: Profile, admin: dict = Depends(require_admin)):
+def update_cafeteria_config(profile: Profile, admin: dict = Depends(require_admin)):
     saved = save_profile(profile, admin["email"])
-    await asyncio.to_thread(model.retrain)
-    await asyncio.to_thread(model.refresh_plan_cache)
     return {"profile": saved.model_dump(), "mode": datamode.current_mode()}
 
 
-@app.get("/api/predict", dependencies=[Depends(require_staff), Depends(limit_heavy_read)])
-@app.get("/predict", dependencies=[Depends(require_staff), Depends(limit_heavy_read)])
-def predict(
-    occupancy: int = Query(ge=0, le=1000),
-    hour: int = Query(ge=0, le=23),
-    dayOfWeek: int | None = Query(default=None, ge=0, le=6),
-    menuCategory: str = Query(default="", max_length=80),
-):
-    result = model.prediction(occupancy, hour, dayOfWeek, menuCategory)
-    if result is None:
-        raise HTTPException(status_code=503, detail="Arrival and service readings are required")
-    return result
-
-
-@app.get("/api/plan", dependencies=[Depends(require_staff), Depends(limit_heavy_read)])
-@app.get("/plan", dependencies=[Depends(require_staff), Depends(limit_heavy_read)])
-def plan():
-    return model.refresh_plan_cache()
-
-
-@app.get("/api/arena.csv", dependencies=[Depends(require_staff), Depends(limit_heavy_read)])
-@app.get("/arena.csv", dependencies=[Depends(require_staff), Depends(limit_heavy_read)])
-def arena_export():
-    return Response(
-        content=model.arena_csv(),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=queuebrew-arena-input.csv"},
-    )
+@app.get("/api/admin/model", dependencies=[Depends(limit_heavy_read)])
+def model_check(_: dict = Depends(require_admin)):
+    return model.field_check()

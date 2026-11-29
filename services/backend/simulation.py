@@ -1,8 +1,9 @@
 """Virtual clock and controls for simulation mode.
 
 In simulation mode the API owns a clock that runs at an adjustable speed. The virtual circuit
-(hardware/bridge/virtual_circuit.py) reads it, generates sensor crossings up to that time, and
-posts them like the USB bridge does. Dashboards, history, and forecasts then use simulated time.
+(hardware/bridge/virtual_circuit.py) reads it with the simulated day's shift plan, generates door
+entries and register payments up to that time, and posts them. Dashboards, history, and
+estimates then use simulated time.
 """
 
 import asyncio
@@ -13,10 +14,11 @@ from threading import Lock
 
 import datamode
 from auth import limit_admin_write, require_admin, require_sensor, require_staff
-from cafeteria import WEEKDAYS, get_profile
+from cafeteria import WEEKDAYS, get_profile, minutes_of
 from database import connection, utc_now
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+from shifts import rows_for
 
 router = APIRouter()
 MIN_SPEED = 0.25
@@ -39,8 +41,9 @@ def next_service_start(after: datetime) -> datetime:
         day = (local + timedelta(days=offset)).date()
         if profile.dailyCustomers[WEEKDAYS[day.weekday()]] <= 0:
             continue
-        opening = datetime(day.year, day.month, day.day, profile.openHour, tzinfo=profile.zone)
-        closing = datetime(day.year, day.month, day.day, 0, tzinfo=profile.zone) + timedelta(hours=profile.closeHour)
+        midnight = datetime(day.year, day.month, day.day, tzinfo=profile.zone)
+        opening = midnight + timedelta(minutes=minutes_of(profile.openTime))
+        closing = midnight + timedelta(minutes=minutes_of(profile.closeTime))
         if offset == 0 and local >= closing:
             continue
         return max(opening, after.astimezone(profile.zone)) if offset == 0 else opening
@@ -101,13 +104,6 @@ def _persist(state: dict) -> None:
         )
 
 
-def refresh_model() -> None:
-    import model  # imported lazily to avoid an import cycle
-
-    model.retrain()
-    model.refresh_plan_cache()
-
-
 def persist_now() -> None:
     with _lock:
         _persist(_state_locked())
@@ -127,7 +123,9 @@ def roll_over_if_closed() -> None:
         state = _state_locked()
         clock = _clock_of(state)
         local = clock.astimezone(profile.zone)
-        closing = local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(hours=profile.closeHour)
+        closing = local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(
+            minutes=minutes_of(profile.closeTime)
+        )
         if local < closing:
             return
         _reanchor(state, next_service_start(closing + timedelta(seconds=1)).astimezone(UTC))
@@ -189,7 +187,6 @@ class SimulationControl(BaseModel):
 def control_simulation(payload: SimulationControl, admin: dict = Depends(require_admin)):
     if payload.enabled is not None and payload.enabled != enabled():
         datamode.set_mode("simulation" if payload.enabled else "live", admin["email"])
-        refresh_model()
     if not enabled():
         if payload.speed is not None or payload.paused is not None or payload.action:
             require_enabled()
@@ -218,4 +215,9 @@ def circuit_clock():
     with _lock:
         state = _state_locked()
         state["circuit_seen"] = time.monotonic()
-        return status_payload(state)
+        payload = status_payload(state)
+    # The circuit staffs its stations from the simulated day's shift plan.
+    day = datetime.fromisoformat(payload["localClock"]).date()
+    with connection() as db:
+        payload["shiftPlan"] = rows_for(db, "simulation", day)
+    return payload

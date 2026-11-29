@@ -1,39 +1,62 @@
-export type TrendPoint = { label: string; occupancy: number };
-export type HeatCell = { day: string; hour: number; occupancy: number };
-export type Prediction = {
-  waitMinutes: number;
-  recommendedStaff: number | null;
-  validationMae: number | null;
-  trainingSamples: number;
-  trainedAt: string | null;
+import type { StationId } from "@queuebrew/shared/cafeteria";
+
+export type HeatCell = { day: string; hour: number; entries: number };
+export type Estimate = {
+  status: "ready" | "closed" | "unavailable";
+  message: string | null;
+  entriesToday: number;
+  entriesLast15: number;
+  entriesLast30: number;
+  paidToday: number;
+  waitMinutes: number | null;
+  fluidWaitMinutes: number | null;
+  waitAlertMinutes: number;
+  longWait: boolean;
+  method: "model" | "calibrated";
+  paceFactor: number | null;
+  payRatio: number | null;
+  paceNote: string | null;
+  staff: Record<StationId, number>;
+  outOfRange: string[];
 };
 export type Dashboard = {
-  occupancy: number;
-  arrivals: number;
-  departures: number;
-  todayArrivals: number;
-  recordedAt: string | null;
-  dataSource: string;
   hasData: boolean;
-  prediction: Prediction | null;
-  trend: TrendPoint[];
+  lastEntryAt: string | null;
+  dataSource: string;
+  estimate: Estimate;
   heatmap: HeatCell[];
-  notificationsEnabled: boolean;
-  alertThreshold: number;
   now?: string;
 };
-export type PlanHour = {
-  hour: number;
-  arrivalRate: number;
-  recommendedStaff: number | null;
-  analyticalWaitMinutes: number | null;
-  simulatedWaitMinutes: number | null;
+export type CheckSummary = {
+  count: number;
+  measuredMinutes: number | null;
+  estimateMinutes: number | null;
+  maeMinutes: number | null;
+  biasMinutes: number | null;
+  calibratedMinutes: number | null;
+  calibratedMaeMinutes: number | null;
+  calibratedBiasMinutes: number | null;
 };
-export type Plan = {
-  status: string;
-  serviceSecondsMean: number | null;
-  serviceSource?: "measured" | "profile";
-  maxServers?: number;
-  hours: PlanHour[];
-  shifts: { startHour: number; endHour: number; staff: number }[];
+export type ModelCheck = {
+  mode: "live" | "simulation";
+  historyDays: number;
+  days: number;
+  serviceMinutes: number;
+  payRatio: number | null;
+  overall: CheckSummary;
+  halfHours: (CheckSummary & { start: string })[];
+  simulationMaeMinutes: number;
+  modelError: string | null;
+};
+export type ShiftRow = { station: StationId; start: string; end: string; staff: number };
+export type ShiftPlan = {
+  date: string;
+  today: string;
+  mode: "live" | "simulation";
+  saved: boolean;
+  rows: ShiftRow[];
+  updatedAt: string | null;
+  updatedBy: string | null;
+  previous: { date: string; rows: ShiftRow[] } | null;
+  maxStaff: number;
 };

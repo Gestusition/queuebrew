@@ -2,16 +2,16 @@
 
 ![CI](../../actions/workflows/ci.yml/badge.svg)
 
-QueueBrew collects cafeteria arrivals and service measurements, displays the live queue, measures waits from register payments, predicts waiting time, and recommends staffing for busy hours.
+QueueBrew counts people entering the cafeteria, estimates how long someone entering now will queue from the door entries and the day's shift plan, and checks that estimate against waits measured from register payments.
 
 It runs as two web apps that share one FastAPI service:
 
 | App | Port | Who | What |
 | --- | --- | --- | --- |
-| Staff | 3000 | Staff | Press **Payment done** at the register for each customer or group (with party size), undo a mistaken press, see the line and today's count |
-| Admin | 3001 | Admins | Everything: dashboard, patterns, model health, staffing plan, the staff console, cafeteria profile, roles, demo and simulation controls |
+| Staff | 3000 | Staff | Press **Payment done** at the register for each customer or group (with party size), undo a mistaken press, see the estimated wait and today's count |
+| Admin | 3001 | Admins | Everything: dashboard, entry patterns, model health, the daily shift plan, the staff console, cafeteria profile, roles, demo and simulation controls |
 
-Every app requires a Google sign-in. Hardware is needed for measured occupancy, but payment recording, browser demo mode, and simulation mode work without a connected counter.
+Every app requires a Google sign-in. Hardware is needed for live door entries, but payment recording, browser demo mode, and simulation mode work without a connected counter.
 
 ## Contents
 
@@ -26,7 +26,7 @@ Every app requires a Google sign-in. Hardware is needed for measured occupancy, 
 - [Production run](#production-run)
 - [Live data flow](#live-data-flow)
 - [API reference](#api-reference)
-- [Model assumptions and limits](#model-assumptions-and-limits)
+- [Wait model](#wait-model)
 - [Sensor setup](#sensor-setup)
 - [Automated checks](#automated-checks)
 - [Troubleshooting](#troubleshooting)
@@ -36,10 +36,10 @@ Every app requires a Google sign-in. Hardware is needed for measured occupancy, 
 
 - **Web apps:** Next.js 16, React 19, TypeScript, and Tailwind CSS 4 in a Bun workspace (`apps/staff`, `apps/admin`, `packages/shared`)
 - **API:** Python, FastAPI, and Uvicorn
-- **Data and prediction:** SQLite, scikit-learn, and M/M/c queue modeling
+- **Data and prediction:** SQLite, NumPy, and scikit-learn (fluid queue estimate corrected by gradient boosting)
 - **Sensor hardware:** Arduino Nano firmware with HC-SR04 sensors; Python serial bridge using pySerial
 - **Simulation:** discrete-event virtual circuit in the bridge
-- **Notifications:** Pushover occupancy alerts for staff
+- **Alerts:** in-app long wait alerts on the staff console and admin dashboard
 - **Development and deployment:** Bun 1.4.2 and Docker Compose
 
 ## Run locally
@@ -52,7 +52,7 @@ bun run dev
 
 No root `bun install` is required for the launcher; Docker installs web and API dependencies. Keep the command running. Compose Watch syncs app and shared-package edits into the containers, restarts the API after backend edits, and rebuilds after dependency changes. The same command runs the USB sensor bridge on the host and reloads it after Python edits. With no card attached it prints `No card detected. Waiting to plug in...` once. Stop everything with Ctrl+C; SQLite data in `data/` is preserved. `bun run dev:down` stops leftover development containers.
 
-Open [Staff](http://localhost:3000) or [Admin](http://localhost:3001) and continue with Google. Sign-in needs the Google OAuth clients described in [Sign-in and roles](#sign-in-and-roles). A new database starts empty. To present sample data, open **Admin → Settings → Enable demo mode**; demo data is generated in the browser from the cafeteria profile and never written to SQLite or used for training.
+Open [Staff](http://localhost:3000) or [Admin](http://localhost:3001) and continue with Google. Sign-in needs the Google OAuth clients described in [Sign-in and roles](#sign-in-and-roles). A new database starts empty. To present sample data, open **Admin → Settings → Enable demo mode**; demo data is generated in the browser from the cafeteria profile and never written to SQLite.
 
 ## Open the apps from a phone
 
@@ -69,8 +69,8 @@ Google does not accept LAN IP addresses as OAuth redirect targets, so QueueBrew 
 | Role | Access |
 | --- | --- |
 | Student | No app access. New accounts start here until an admin assigns a role. |
-| Staff | The staff console (record register payments) and plan/prediction data |
-| Admin | Everything, including the cafeteria profile, roles, and simulation controls |
+| Staff | The staff console: record register payments and see the estimated wait |
+| Admin | Everything, including the shift plan, model health, cafeteria profile, roles, and simulation controls |
 
 Emails in `ADMIN_EMAILS` are created as admins the first time the API starts; after that, roles are managed in Admin settings, including those accounts. Admins also have every staff permission. Other accounts start as students, which opens no app; admins promote them in **Admin → Settings → People and roles**, also before their first sign-in. `ALLOWED_EMAIL_DOMAINS` can restrict sign-in to school domains. Sessions are HttpOnly cookies valid for `SESSION_DAYS` (7 by default). Cookies are scoped to the host, so one sign-in covers both ports.
 
@@ -92,10 +92,10 @@ The API limits requests per minute in memory, separately for each scope. A reque
 | Sign-in | Google redirect start and callback, device sign-in start, test sign-in | Client address, plus a shared cap for all clients | 30, shared 600 |
 | Device poll | `POST /api/auth/device/poll` | Client address | 120 |
 | Staff actions | Record and undo payments | Signed-in user | 120 |
-| Admin changes | Profile, roles, simulation controls | Signed-in user | 60 |
-| Heavy reads | Dashboard, plan, prediction, Arena export | Signed-in user | 300 |
+| Admin changes | Profile, shift plan, roles, simulation controls | Signed-in user | 60 |
+| Heavy reads | Dashboard, model health | Signed-in user | 300 |
 
-The sensor bridge and the virtual circuit (`POST /api/observations`, `GET /api/simulation/clock`, `POST /api/simulation/payments`) are not limited, so a fast simulation clock keeps working; they already require the sensor token. Session checks, configuration, health, and the simulation status read by the admin pages each second are not limited either.
+The sensor bridge and the virtual circuit (`POST /api/observations`, `GET /api/simulation/clock`, `POST /api/simulation/observations`, `POST /api/simulation/payments`) are not limited, so a fast simulation clock keeps working; they already require the sensor token. Session checks, configuration, health, and the simulation status read by the admin pages each second are not limited either.
 
 Browsers reach the API through the Next.js `/api` proxy, so the sign-in scopes use the last `X-Forwarded-For` address when the direct peer is a loopback or private address. A client can set that header itself, which is why the sign-in scope also has a shared cap. Many people on one campus network may share an address; raise `RATE_LIMIT_AUTH_PER_MINUTE` if sign-ins at the lunch peak are refused. Counters reset when the API restarts and are not shared between API processes.
 
@@ -103,26 +103,25 @@ Browsers reach the API through the Next.js `/api` proxy, so the sign-in scopes u
 
 Operating values live in one profile instead of the code. It is seeded from [`services/backend/cafeteria.default.json`](services/backend/cafeteria.default.json), stored in the SQLite `settings` table, and edited in **Admin → Settings → Cafeteria profile**:
 
-- time zone, opening and closing hours, and named service periods for the dashboard breakdown
-- arrival intervals with relative weights, expected customers per weekday, and wet dish share
-- service stations in order with server counts and mean service seconds (separate mean for wet dishes)
-- menu categories (model features for observations that carry one)
-- high demand alert threshold, target wait, maximum utilization, and the largest staff count to suggest
+- time zone, opening and closing times (11:30 and 15:00), and named service periods for the dashboard breakdown
+- arrival intervals with relative weights and expected customers per weekday (used by the simulation and demo)
+- the three stations of the wait model, soup and rice, main dish, and payment, with their names, the mean and standard deviation of service seconds, and their usual staff
+- the long wait alert in minutes, shown on the staff console and the admin dashboard
 - simulated sensor miss and double count rates
 
-The defaults follow the Industrial Engineering hand-off: service 11:30 to 15:00, interval weights 100/200/100/60/30/10, 500 customers Monday to Wednesday, 450 Thursday, 400 Friday, a 0.4 wet dish share, and soup and rice, main dish, and payment stations with one server each. The station service times are placeholders estimated from that hand-off's queue lengths; replace them with measured means.
+The defaults follow the Industrial Engineering hand-off: service 11:30 to 15:00, interval weights 100/200/100/60/30/10, 500 customers Monday to Wednesday, 450 Thursday, and 400 Friday. Service times were measured on 27 Nov 2026 with 50 customers per station: soup and rice 14.82 s (standard deviation 2.69), main dish 19.26 s (4.00, wet and dry dishes pooled), and payment 13.62 s (6.85). The usual staff are one person per station, as the cafeteria works today: one serves soup and rice, one the main dish, and one takes payment. The daily [shift plan](#shift-plan) changes that for given times. From 14:00 to 15:00 the staff take their meal break and one person serves the few customers who come; the model does not simulate breaks, and with about 10 customers in that hour the effect on waits is small.
 
-Saving the profile retrains the model and recalculates staffing. Operational limits that are not cafeteria-specific are environment variables (see [Configuration](#configuration)). Firmware pins, thresholds, and timing are in [`hardware/arduino/queuebrew_counter/config.h`](hardware/arduino/queuebrew_counter/config.h).
+Saved values apply to the next estimate at once. Operational limits that are not cafeteria-specific are environment variables (see [Configuration](#configuration)). Firmware pins, thresholds, and timing are in [`hardware/arduino/queuebrew_counter/config.h`](hardware/arduino/queuebrew_counter/config.h).
 
 ## Simulation mode
 
 Turn on **Admin → Settings → Enable simulation mode** (under the demo switch). `bun run dev` already runs the virtual circuit next to the USB bridge; it idles until simulation mode is on.
 
-Simulation mode runs the whole stack as if a counter were attached. The virtual circuit stands in for the USB card: customers arrive by a time-varying Poisson process shaped by the profile, pass the stations in order with gamma-distributed service times, and leave. The entrance and exit sensors report crossings with the profile's miss and double count rates. Crossings go through the bridge's normal delivery path with event ids and retries, stamped with simulated time.
+Simulation mode runs the whole stack as if a counter were attached. The virtual circuit stands in for the USB card: customers enter by a time-varying Poisson process shaped by the profile and pass soup and rice, main dish, and payment in order, with gamma-distributed service times that match the profile's mean and standard deviation. Each station has the staff of the simulated day's shift plan (one without a row), and a staff member who goes off shift finishes the current customer. The door sensor reports each entry with the profile's miss and double count rates; exits are not simulated because the wait model does not use them. Entries go in one batch per poll, each with its own simulated time, through the bridge's normal delivery path with event ids and retries.
 
-The API owns the simulated clock. **Admin → Dashboard** and **Settings → Simulation** show the simulated time and a speed slider from 0.25x through real time (1x) to 300x, plus pause, restart day, and next service day. After closing time the clock jumps to the next day with expected customers; anyone still inside leaves at the jump.
+The API owns the simulated clock. **Admin → Dashboard** and **Settings → Simulation** show the simulated time and a speed slider from 0.25x through real time (1x) to 300x, plus pause, restart day, and next service day. After closing time the clock jumps to the next day with expected customers; anyone still in line leaves without paying at the jump.
 
-The switch applies to every app and user. Both modes share the SQLite file: simulated crossings are stored with source `simulation` and payments with mode `simulation`, and every dashboard, forecast, and staffing query reads only the active mode, so simulated records never mix with live sensor history. A real counter that stays connected keeps recording live data with wall time. Demo mode is separate: it stays in the browser and works in either mode. Simulated crossings feed occupancy, history, and arrival rates. The virtual circuit also records a payment whenever a customer leaves the last station, so simulation mode trains the wait model and measures service times the same way staff presses do in live mode.
+The switch applies to every app and user. Both modes share the SQLite file: simulated entries are stored with source `simulation`, payments and shift plans with mode `simulation`, and every dashboard, estimate, and model check reads only the active mode, so simulated records never mix with live history. A real counter that stays connected keeps recording live data with wall time. Demo mode is separate: it stays in the browser and works in either mode. The virtual circuit also records a payment whenever a customer leaves the register, so the model check in simulation mode compares the estimates with the circuit's own waits.
 
 `bun run sensor:simulate` runs only the virtual circuit against an API that is already in simulation mode.
 
@@ -142,21 +141,24 @@ Default development settings work without an `.env` file. For custom settings, c
 | `SQLITE_DATA_DIR` | Host directory mounted at `/data`. |
 | `QUEUEBREW_MODE` | Initial data mode (`live` or `simulation`) before an admin changes it. |
 | `FRONTEND_ORIGIN` | Allowed CORS origin for direct API calls; browsers normally use the same-origin `/api` proxy. |
-| `PUSHOVER_APP_TOKEN`, `PUSHOVER_USER_KEY` | Occupancy alert credentials. Empty values disable this sender in development. |
 | `SERIAL_PORT`, `SERIAL_BAUD`, `SERIAL_VENDOR_IDS` | Host bridge port selection, baud rate, and extra USB vendor ids. |
 | `QUEUEBREW_API_URL` | API origin used by the host bridge; defaults to `http://127.0.0.1:8080`. |
 | `NEXT_PUBLIC_POLL_INTERVAL_MS` | Browser refresh interval; 5000 by default. |
 | `RATE_LIMIT_ENABLED` | Request limits described in [Rate limits](#rate-limits); on by default. |
 | `RATE_LIMIT_AUTH_PER_MINUTE`, `RATE_LIMIT_AUTH_TOTAL_PER_MINUTE`, `RATE_LIMIT_DEVICE_POLL_PER_MINUTE`, `RATE_LIMIT_STAFF_WRITES_PER_MINUTE`, `RATE_LIMIT_ADMIN_WRITES_PER_MINUTE`, `RATE_LIMIT_READS_PER_MINUTE` | Requests per minute for each scope; defaults 30, 600, 120, 120, 60, and 300. |
-| `RETRAIN_INTERVAL_SECONDS`, `MIN_TRAINING_SAMPLES`, `BOOSTING_MIN_SAMPLES`, `MIN_SERVICE_SAMPLES`, `HISTORY_DAYS`, `MAX_OCCUPANCY`, `ALERT_COOLDOWN_MINUTES`, `SESSION_DAYS`, `MAX_PARTY_SIZE` | Operational limits; defaults 60, 10, 80, 10, 30, 1000, 30, 7, and 10. |
+| `HISTORY_DAYS`, `SESSION_DAYS`, `MAX_PARTY_SIZE` | Days of history for charts and the model check, session days, and the largest party per press; defaults 30, 7, and 10. |
 
 ## Register payments
 
-The cafeteria has one register. Staff press **Payment done** in the staff console each time a customer pays; for a group paying together, set the party size first (it returns to 1 after each press, up to `MAX_PARTY_SIZE`). Each press carries an event id, so a retried request is counted once. **Undo last payment** removes your own latest payment within two minutes. The console also shows the people in line now (the sensor count, which restarts each local day so overnight drift does not carry over), people served today, and the last payment time. How payments become measured waits is described in [Model assumptions and limits](#model-assumptions-and-limits).
+The cafeteria has one register. Staff press **Payment done** in the staff console each time a customer pays; for a group paying together, set the party size first (it returns to 1 after each press, up to `MAX_PARTY_SIZE`). Each press carries an event id, so a retried request is counted once. **Undo last payment** removes your own latest payment within two minutes. The console also shows the estimated wait for someone entering now, people served today, and the last payment time. While that estimate is at or above the profile's long wait alert (10 minutes by default), a red long wait alert appears above the register; it clears by itself once the estimate drops. How payments check the estimate is described in [Wait model](#wait-model).
+
+## Shift plan
+
+**Admin → Shifts** holds the plan for one service date: rows of station, start, end, and staff (1 to 6), with no overlapping rows at a station. A station without a row keeps its usual staff from the cafeteria profile at that time, which is also the plan of a date nobody saved. A date without a plan offers to copy the latest earlier plan. The wait estimate and, in simulation mode, the virtual circuit read the plan of the current day; live and simulation plans are kept apart. The model was simulated with at most two staff per station and extra staff only between 12:00 and 13:00, so other plans still get an estimate but with a range warning. Keep the plan up to date: if staff leave early or arrive late and the plan is not changed, the estimate is wrong in the same direction.
 
 ## Production run
 
-Copy `.env.production.example` to `.env.production`. Set Google clients, `ADMIN_EMAILS`, `PUBLIC_ORIGINS`, a random `SENSOR_TOKEN`, and Pushover credentials. Start and stop with:
+Copy `.env.production.example` to `.env.production`. Set Google clients, `ADMIN_EMAILS`, `PUBLIC_ORIGINS`, and a random `SENSOR_TOKEN`. Start and stop with:
 
 ```bash
 bun run start:prod
@@ -167,12 +169,13 @@ The production project builds the two apps and stores data in `data-production/`
 
 ## Live data flow
 
-1. Two HC-SR04 sensors detect order through a doorway. The Arduino Nano sketch sends debounced directional events over USB serial.
-2. The bridge adds an event id and posts each event with the sensor token to `POST /api/observations`. FastAPI validates and deduplicates. In simulation mode the virtual circuit replaces the serial port.
-3. Staff press **Payment done** at the register for each customer or group; in simulation mode the virtual circuit posts payments to `POST /api/simulation/payments`.
-4. Payments matched first in, first out to entrance counts provide measured waits and service durations; the sensor stream supplies arrival and departure rates.
-5. FastAPI retrains on a fixed interval on non-demo measurements and reports held-out MAE.
-6. The planner tests staffing counts with M/M/c and a seeded discrete-event simulation, then groups recommendations into shift blocks. Pushover sends occupancy alerts.
+1. Two HC-SR04 sensors at the cafeteria door detect the direction of each passage. The Arduino Nano sketch sends debounced entry and exit events over USB serial.
+2. The bridge adds an event id and posts each event with the sensor token to `POST /api/observations`. FastAPI validates, deduplicates, and stores it with wall time. In simulation mode the virtual circuit replaces the serial port and posts entries to `POST /api/simulation/observations`.
+3. An admin saves the day's shift plan in **Admin → Shifts**.
+4. Each dashboard and staff console request estimates the queueing time for someone entering now from today's entries and the plan ([Wait model](#wait-model)). Exits are stored but not used.
+5. Staff press **Payment done** at the register; in simulation mode the virtual circuit posts payments to `POST /api/simulation/payments`. Payments matched first in, first out to the day's entries give measured waits, which **Admin → Model** compares with the estimates.
+6. With enough presses, today's pace of the line is fitted to the payments and scales the service times ([Pace calibration](#pace-calibration-from-payment-done-presses)).
+7. While the estimate is at or above the profile's long wait alert, the staff console and the admin dashboard show a long wait alert on their next refresh. It needs no setup and works in live and simulation mode.
 
 ## API reference
 
@@ -180,33 +183,55 @@ Open [Swagger UI](http://localhost:8080/docs) on the local API for schemas. Brow
 
 | Method and route | Purpose | Access |
 | --- | --- | --- |
-| `GET /api/health`, `GET /health` | API liveness; model readiness | Public |
+| `GET /api/health` | API liveness | Public |
 | `GET /api/config` | Cafeteria profile and data mode | Public |
 | `GET /api/auth/session` | Current user and available sign-in methods | Public |
 | `GET /api/auth/google/login`, `GET /api/auth/google/callback` | Google redirect sign-in | Public |
 | `POST /api/auth/device/start`, `POST /api/auth/device/poll` | Google device sign-in | Public |
 | `POST /api/auth/dev-login` | Email sign-in for automated tests | Only with `AUTH_DEV_LOGIN` |
 | `POST /api/auth/logout` | End the session | Public |
-| `GET /api/dashboard` | Occupancy, history, and prediction | Signed in |
-| `POST /api/payments`, `POST /api/payments/undo`, `GET /api/payments/today` | Record a register payment (with party size), undo your latest within two minutes, today's register summary | Staff |
-| `GET /api/predict`, `GET /api/plan`, `GET /api/arena.csv` (and unprefixed aliases) | Prediction, staffing plan, Arena export | Staff |
+| `GET /api/dashboard` | Today's entry counts, the wait estimate, and hourly entries | Signed in |
+| `POST /api/payments`, `POST /api/payments/undo`, `GET /api/payments/today` | Record a register payment (with party size), undo your latest within two minutes, today's register summary with the estimated wait | Staff |
 | `GET /api/simulation` | Simulated clock and circuit status | Staff |
 | `POST /api/simulation` | Speed, pause, restart day, next service day | Admin |
-| `GET /api/simulation/clock` | Clock for the virtual circuit | Sensor token |
-| `POST /api/observations` | Sensor crossings; `recordedAt` only in simulation mode | Sensor token |
-| `POST /api/simulation/payments` | Register payments from the virtual circuit | Sensor token, simulation mode |
+| `GET /api/simulation/clock` | Clock and the simulated day's shift plan for the virtual circuit | Sensor token |
+| `POST /api/observations` | Door crossings from the sensor bridge, stamped with wall time | Sensor token |
+| `POST /api/simulation/observations`, `POST /api/simulation/payments` | Entries (with simulated `recordedAt`) and register payments from the virtual circuit | Sensor token, simulation mode |
 | `POST /api/admin/config` | Save the cafeteria profile | Admin |
+| `GET /api/admin/shift-plan?date=`, `POST /api/admin/shift-plan` | Read or save the shift plan of a service date | Admin |
+| `GET /api/admin/model` | Estimates against waits measured at the register, per half-hour | Admin |
 | `GET /api/admin/users`, `POST /api/admin/users` | List people and set roles | Admin |
 
-`/api/` errors are plain text: `400` invalid input, `401` sign-in or sensor token required, `403` role too low, `409` conflicting transition or mode, `503` missing data or configuration.
+`/api/` errors are plain text: `400` invalid input, `401` sign-in or sensor token required, `403` role too low, `409` conflicting transition or mode, `503` missing configuration.
 
-## Model assumptions and limits
+## Wait model
 
-Waits are measured at the only register: staff press **Payment done** in the staff console each time a customer, or a group paying together (party size), pays. Payments are matched first in, first out to the entrance counts of the same local day, so each paying person gives one wait from their arrival to the payment; waits over 180 minutes are dropped, and matching stops for the day when the entrance counts run out. When the payer arrived before the previous payment, the gap between the two payments divided by the party size is one service time. In simulation mode the virtual circuit records a payment whenever a customer leaves the last station. Missed or double entrance counts shift the matching, so measured waits are only as accurate as the sensor calibration and the staff presses.
+The estimate answers "if I enter now, how many minutes will I queue?" for soup and rice, main dish, and payment together, service excluded (service adds about 0.8 minutes). It comes from the Industrial Engineering hand-off of 29 Nov 2026 and needs only three inputs: the door entries of today, the day's shift plan, and the clock. The counters stay at the door; line-entrance and register counters are not needed.
 
-The learned wait model needs `MIN_TRAINING_SAMPLES` measured waits (10 by default). It uses linear regression below `BOOSTING_MIN_SAMPLES` (80) and histogram gradient boosting from there. The latest samples are held out for MAE before refitting on all samples. Features are occupancy at arrival, local hour, weekday, and one indicator per profile menu category, in the profile's time zone.
+1. A fluid queue passes today's entries through the three stations at the station's staff divided by its mean service time, which gives a smooth-flow wait for someone entering now.
+2. Gradient boosting with monotone constraints (`services/backend/wait_model.joblib`) corrects that estimate from the entries in the last 15 and 30 minutes, entries since 11:30, the staff serving at each station, and the time. More entries never lower the estimate and more staff never raise it.
 
-Staff planning uses arrivals from the last `HISTORY_DAYS` days and measured service durations (from payment intervals) (or, until `MIN_SERVICE_SAMPLES` exist, the slowest station mean from the cafeteria profile) for the profile's open hours, and searches up to the profile's staff maximum for the target wait and utilization. M/M/c assumes Poisson arrivals, exponential service, and equivalent servers. The simulation is a model-based comparison, not an Arena validation result. Until the learned model is ready, the estimated wait is the larger of the M/M/c wait and the time to serve the people already in line at the slowest station. Demo mode cannot make the live model ready.
+The model was trained on simulated days only. On held-out simulated days its mean absolute error is 0.50 minutes, which describes agreement with the simulation, not field accuracy, so the apps call it an estimated wait. It covers 11:30 to 15:00 only; outside that window the apps show no estimate. Inputs above the simulated range for the half-hour, or staffing never simulated then, still get an estimate with a range warning. It assumes everyone who enters queues within a short walk; people who come in only to sit with friends inflate the count. Entries before 11:30 count as 11:30. Exits are stored but never used: people leave after eating, so arrivals minus exits is not a queue.
+
+### Pace calibration from Payment done presses
+
+The largest error source is how fast the staff actually work: the service times were measured on one day, and a line that runs 25% slower than that makes the plain model's estimate about 13 minutes off on average in the simulation. Payment done presses show the real pace. Every two minutes the API fits today's cumulative payments against the fluid queue run at pace factors from 0.5 to 1.8 (1.2 means 20% faster than measured), weighting the last 40 minutes most, and the best factor scales the service times before the model runs. Factors within 6% of 1 are treated as 1.
+
+Not every entrant becomes a payment: presses are missed and some people enter without queueing. While the line is busy that looks the same as a slow line, so the share of entrants who end up paying (the pay ratio) is taken from earlier service days instead, where the line has emptied by closing time: the median of paid people divided by door entries over the last 10 days with at least 50 entries and 20 paid people. With that ratio, missed presses do not bias the pace, and people who enter without queueing are handled too, because running the line faster on all entries gives the same waits as removing the non-queuers.
+
+Calibration starts once an earlier service day has at least 20 paid people, and applies while today has at least 20 paid people and the last press is under 10 minutes old; otherwise the plain model runs and the dashboard says why. On 24 simulated days per case with true waits from the virtual circuit, the mean absolute error was:
+
+| Case | Model only | With pace |
+| --- | --- | --- |
+| Staff at the measured pace | 0.45 min | 0.49 min |
+| Staff 25% slower | 13.3 min | 3.2 min |
+| Staff 15% faster | 4.0 min | 0.4 min |
+| 10% of entrants do not queue | 2.7 min | 1.4 min |
+| 5% of presses missed | 0.45 min | 1.05 min |
+
+Counting the line as entries minus payments was also tried and rejected: with 5% of presses missed its error rose from 0.55 to 3.4 minutes, because the count drifts all day.
+
+**Admin → Model** shows today's pace and pay ratio and checks both estimates against the register. Payments are matched first in, first out to the door entries of the same local day, so each paying person gives the time from their entry to the payment; waits over 180 minutes are dropped, and once the register has been idle for 3 minutes, entries from before the previous payment that are still unpaid are skipped. The measured wait minus the profile's total mean service time is compared with the estimate that person would have got at the door, with and without pace, overall and per half-hour, for the last `HISTORY_DAYS` days. Missed presses and people who do not queue distort these measured waits too, so stopwatch pairs (door entry, payment exit) remain the reference. Model inputs, sources, and the validation plan are in [docs/wait-model.md](docs/wait-model.md).
 
 ## Sensor setup
 
@@ -233,7 +258,7 @@ During the initial breadboard test with hand-triggered sensor sequences on 2026-
 
 ## Automated checks
 
-The Playwright suite in `tests/e2e` starts FastAPI with a fresh temporary SQLite database and the two Next.js apps on ports 18080, 13000, and 13001, with notification senders disabled and development sign-in on. It covers every API route's access rules and initial state, sign-in gates and role refusals, demo isolation, the Payment done journey on a phone viewport (a group payment, undo, and retry deduplication), waits derived from payments in simulation mode, sensor token checks and deduplication, live occupancy, profile editing and role management, rate limits, and WCAG A/AA checks with phone-width overflow checks on the sign-in, staff, and admin settings pages.
+The Playwright suite in `tests/e2e` starts FastAPI with a fresh temporary SQLite database and the two Next.js apps on ports 18080, 13000, and 13001, with development sign-in on. It covers every API route's access rules and initial state, sign-in gates and role refusals, demo isolation, the Payment done journey on a phone viewport (a group payment, undo, and retry deduplication), shift plan validation and editing, pace calibration from payments, the register check of the wait estimate and the long wait alert on the staff and admin pages in simulation mode, sensor token checks and deduplication, live entry counts, profile editing and role management, rate limits, and WCAG A/AA checks with phone-width overflow checks on the sign-in, staff, and admin settings, shift plan, and model pages.
 
 ```bash
 python -m pip install -r services/backend/requirements.txt
@@ -241,7 +266,7 @@ bun install --frozen-lockfile
 cd tests/e2e && bunx playwright install chromium && bun run test
 ```
 
-When changing backend routes, update `coveredRoutes` in `tests/e2e/queue.spec.ts`; for new pages, update `coveredPages`. Bridge and virtual circuit unit tests run with `python -m unittest discover -s hardware/bridge -p "test_*.py" -v`. These checks do not verify Google sign-in against real Google accounts, physical sensor calibration, notification delivery, or an Arena run.
+When changing backend routes, update `coveredRoutes` in `tests/e2e/queue.spec.ts`; for new pages, update `coveredPages`. Bridge and virtual circuit unit tests run with `python -m unittest discover -s hardware/bridge -p "test_*.py" -v`. These checks do not verify Google sign-in against real Google accounts, physical sensor calibration, or the accuracy of the wait estimate in the real cafeteria.
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs type checks and builds for the two apps, the Playwright suite, backend Ruff/syntax/import checks, bridge tests, dependency audits, and Docker image builds without publishing them.
 
@@ -255,13 +280,14 @@ When changing backend routes, update `coveredRoutes` in `tests/e2e/queue.spec.ts
 | Google sign-in says the address cannot use the redirect flow | Open the app on localhost, add the origin to `PUBLIC_ORIGINS` and the OAuth client, or configure the device client. |
 | The bridge reports a rejected sensor token | Use the same `SENSOR_TOKEN` for the API and the bridge. |
 | Simulation shows "Virtual circuit not connected" | Keep `bun run dev` running, or run `bun run sensor:simulate` if the API runs elsewhere. |
-| Predictions or staffing are unavailable | Collect entrance counts and staff payment presses (or run simulation mode); demo mode does not train the model. |
+| No estimate is shown | Estimates cover 11:30 to 15:00. Outside that window, or without `wait_model.joblib`, the dashboard says why. |
+| The model check has no rows | It needs door entries and Payment done presses on the same day between 11:30 and 15:00 (or simulation mode). |
 
 Inspect containers with `docker compose -f compose.yaml -f compose.dev.yaml logs --tail 100 api staff admin`.
 
 ## Validation still required
 
-Google sign-in with real accounts, physical sensor calibration, Pushover delivery, staff payment presses at the real register, and the Arena comparison must be verified with the actual credentials, hardware, and Arena model. Measured station service times should replace the profile placeholders. Arena's procedure is in [docs/arena-validation.md](docs/arena-validation.md).
+Google sign-in with real accounts, physical sensor calibration, and staff payment presses at the real register must be verified with the actual credentials and hardware. The wait estimate has not been compared with real waits yet: the plan in [docs/wait-model.md](docs/wait-model.md) uses stopwatch pairs on several service days, and checks on site whether everyone who enters joins the line.
 
 ## Layout
 
@@ -270,8 +296,8 @@ apps/staff/        Staff console (port 3000)
 apps/admin/        Admin dashboard, settings, and simulation controls (port 3001)
 apps/Dockerfile    Shared image for the two apps
 packages/shared/   Staff console, sign-in, header, API helpers, profile types
-services/backend/  FastAPI API, SQLite migrations, auth, simulation clock, model
+services/backend/  FastAPI API, SQLite migrations, auth, simulation clock, shift plans, wait model
 hardware/          Arduino firmware, serial bridge, and virtual circuit
 tests/e2e/         Playwright suite
-docs/              Arena validation procedure
+docs/              Wait model inputs, sources, and validation plan
 ```

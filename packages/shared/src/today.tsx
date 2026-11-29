@@ -180,8 +180,8 @@ export function StaffingLine({ plan, profile }: { plan: TodayPlan; profile: Cafe
   if (plan.needed) rows.push(["Needed, next 30 min", plan.needed.serving, plan.needed.payment]);
   if (plan.next) rows.push([`From ${plan.next.at}`, plan.next.serving, plan.next.payment]);
   return (
-    <div className={styles.tableScroll}>
-      <table className={styles.table + " " + styles.jobs} aria-label="Staff per job">
+    <div className={styles.tableScroll} role="region" aria-label="Staff per job" tabIndex={0}>
+      <table className={styles.table + " " + styles.jobs}>
         <thead><tr><th>People</th>{JOB_HEADERS.map((job) => <th key={job}>{job}</th>)}<th>{station.payment}</th></tr></thead>
         <tbody>{rows.map(([label, serving, payment]) => (
           <tr key={label}><td>{label}</td><SplitCells serving={serving} payment={payment} profile={profile} /></tr>
@@ -194,7 +194,7 @@ export function StaffingLine({ plan, profile }: { plan: TodayPlan; profile: Cafe
 export function PlanTable({ plan, profile }: { plan: TodayPlan; profile: CafeteriaProfile | null }) {
   const station = names(profile);
   return (
-    <div className={styles.tableScroll}>
+    <div className={styles.tableScroll} role="region" aria-label="Staff per half-hour" tabIndex={0}>
       <table className={styles.table}>
         <thead>
           <tr>

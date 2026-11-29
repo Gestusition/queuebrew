@@ -1,11 +1,16 @@
-"""Shift plans: stored plans, and the automatic plan that suggests the staff each day needs.
+"""Shift plans: stored plans, and the staff the measurements say are needed.
 
 A plan lists changes to the usual staff of the serving counter and the register for one service
 date. An admin can save one by hand. With automatic staffing on (the default), a date without a
 saved plan gets one the first time it is needed: for each half-hour, the fewest people at the
 counter and the register (never fewer than the usual staff) whose estimated wait stays under the
-profile's long wait alert for the customers expected then. The expected customers come from the
-door entries of earlier days once there are enough, otherwise from the cafeteria profile.
+profile's long wait alert for the customers expected then. Only measured door entries count:
+the expected customers are the median of earlier measured days of the same weekday (or of all
+measured days), and their spread over the day comes from those days. Until the door counter has
+recorded a service day there is no automatic plan, and the usual staff apply.
+
+During service, `needed_now` works from today's measurements alone: the entries counted in the
+last 15 minutes, carried 30 minutes ahead, decide how many people the next half hour needs.
 
 Automatic plans are stored with source 'auto', so a day keeps the same plan once it starts.
 Saving the profile drops automatic plans from today on, and they are generated again.
@@ -27,9 +32,12 @@ SLOT_MINUTES = 30
 MAX_STAFF = {"serving": 6, "payment": 3}
 # Earlier days that count for the expected customers, and what makes a day count.
 WEEKDAY_HISTORY_DAYS = 56
-SHARE_HISTORY_DAYS = 30
 MIN_DAY_ENTRIES = 50
-MIN_SHARE_DAYS = 3
+# Live need: the window that sets the entry rate, how far ahead it looks, and when to start.
+LIVE_RATE_MINUTES = 15
+LIVE_HORIZON_MINUTES = 30
+LIVE_MIN_ENTRIES = 10
+LIVE_SAMPLES = 4
 # Random days planned against, and the share of their customers in each half-hour that must
 # stay under the long wait alert.
 PLANNING_DAYS = 8
@@ -81,32 +89,25 @@ def entries_by_day(mode: str, profile: Profile, day: dt.date) -> dict[dt.date, l
     return {key: value for key, value in days.items() if len(value) >= MIN_DAY_ENTRIES}
 
 
-def expected_customers(mode: str, profile: Profile, day: dt.date) -> dict:
-    """Customers expected on `day` and their share per arrival interval, learned when possible."""
+def expected_customers(mode: str, profile: Profile, day: dt.date) -> dict | None:
+    """Customers expected on `day` and their share per half-hour, from measured days only; None without."""
     history = entries_by_day(mode, profile, day)
-    weekday = WEEKDAYS[day.weekday()]
-    same_weekday = [len(entries) for earlier, entries in history.items() if earlier.weekday() == day.weekday()]
-    customers = round(median(same_weekday)) if same_weekday else profile.dailyCustomers[weekday]
-    intervals = [(minutes_of(item.start), minutes_of(item.end)) for item in profile.arrivalIntervals]
-    recent = [entries for earlier, entries in history.items() if (day - earlier).days <= SHARE_HISTORY_DAYS]
-    if len(recent) >= MIN_SHARE_DAYS:
-        counts = np.zeros(len(intervals))
-        for entries in recent:
-            for minute in entries:
-                for index, (start, end) in enumerate(intervals):
-                    if start <= minute < end:
-                        counts[index] += 1
-        shares = counts / counts.sum() if counts.sum() else None
-    else:
-        shares = None
-    if shares is None:
-        weights = np.array([item.weight for item in profile.arrivalIntervals], dtype=float)
-        shares = weights / weights.sum()
+    same_weekday = [entries for earlier, entries in history.items() if earlier.weekday() == day.weekday()]
+    if not history or (not same_weekday and profile.dailyCustomers[WEEKDAYS[day.weekday()]] == 0):
+        return None
+    basis = same_weekday or list(history.values())
+    counts = np.zeros(len(slots(profile)))
+    for entries in basis:
+        for minute in entries:
+            for index, (start, end) in enumerate(slots(profile)):
+                if start <= minute < end:
+                    counts[index] += 1
+    shares = counts / counts.sum() if counts.sum() else np.full(len(counts), 1 / len(counts))
     return {
-        "customers": int(customers),
-        "customersFrom": len(same_weekday),
-        "sharesFrom": len(recent) if len(recent) >= MIN_SHARE_DAYS else 0,
-        "intervals": [(start, end, float(share)) for (start, end), share in zip(intervals, shares, strict=True)],
+        "customers": round(median(len(entries) for entries in basis)),
+        "customersFrom": len(basis),
+        "sameWeekday": bool(same_weekday),
+        "intervals": [(start, end, float(share)) for (start, end), share in zip(slots(profile), shares, strict=True)],
     }
 
 
@@ -163,6 +164,16 @@ def plan_rows(choices: list[tuple[tuple[int, int], dict[str, int]]], usual: dict
 def suggest(mode: str, profile: Profile, day: dt.date) -> dict:
     """The automatic plan for `day`, with the expected entries and the 90th percentile wait per half-hour."""
     expected = expected_customers(mode, profile, day)
+    if expected is None:
+        return {
+            "measured": False,
+            "rows": [],
+            "slots": [],
+            "targetMinutes": profile.waitAlertMinutes,
+            "expectedCustomers": None,
+            "customersFrom": 0,
+            "sameWeekday": False,
+        }
     days = expected_days(expected, day)
     means = profile.service_seconds()
     usual = profile.usual_staff()
@@ -214,12 +225,13 @@ def suggest(mode: str, profile: Profile, day: dt.date) -> dict:
             }
         )
     return {
+        "measured": True,
         "rows": plan_rows(choices, usual),
         "slots": report,
         "targetMinutes": target,
         "expectedCustomers": expected["customers"],
         "customersFrom": expected["customersFrom"],
-        "sharesFrom": expected["sharesFrom"],
+        "sameWeekday": expected["sameWeekday"],
     }
 
 
@@ -250,6 +262,131 @@ def resolved_plan(mode: str, day: dt.date, generate: bool = True) -> tuple[list[
     today = clock.now().astimezone(profile.zone).date()
     if not (profile.autoStaffing and generate and day >= today):
         return [], "usual"
-    rows = cached_suggestion(mode, profile, day)["rows"]
-    store_plan(mode, day, rows, "auto", None)
-    return rows, "auto"
+    suggestion = cached_suggestion(mode, profile, day)
+    if not suggestion["measured"]:
+        return [], "usual"
+    store_plan(mode, day, suggestion["rows"], "auto", None)
+    return suggestion["rows"], "auto"
+
+
+_needs: dict = {}
+
+
+def needed_now(
+    profile: Profile,
+    mode: str,
+    day: dt.date,
+    entry_minutes: list[float],
+    now_minute: float,
+    rows: list[dict],
+    means: list[float],
+) -> dict | None:
+    """Staff the next half hour needs, from today's measured entries; None before there are enough.
+
+    The entry rate of the last 15 minutes is carried 30 minutes ahead (random arrivals, a few
+    samples), and the fewest people at the counter and the register that keep 90% of those
+    entrants, and anyone entering now, under the long wait alert are returned.
+    """
+    past = sorted(minute for minute in entry_minutes if minute <= now_minute)
+    if not wait_model.OPEN_MINUTE <= now_minute < wait_model.CLOSE_MINUTE or len(past) < LIVE_MIN_ENTRIES:
+        return None
+    usual = profile.usual_staff()
+    key = (mode, day, len(past), int(now_minute // 2), str(rows), tuple(means), str(usual), profile.waitAlertMinutes)
+    if key in _needs:
+        return _needs[key]
+    recent = sum(1 for minute in past if minute > now_minute - LIVE_RATE_MINUTES)
+    rate = recent / LIVE_RATE_MINUTES
+    horizon = min(now_minute + LIVE_HORIZON_MINUTES, wait_model.CLOSE_MINUTE)
+    generator = np.random.default_rng(int(now_minute * 60))
+    samples = [
+        [
+            now_minute,
+            *sorted(generator.uniform(now_minute, horizon, generator.poisson(rate * (horizon - now_minute))).tolist()),
+        ]
+        for _ in range(LIVE_SAMPLES)
+    ]
+    target = profile.waitAlertMinutes
+    result = None
+    for staff in sorted(
+        (
+            {"serving": serving, "payment": payment}
+            for serving in range(usual["serving"], MAX_STAFF["serving"] + 1)
+            for payment in range(usual["payment"], MAX_STAFF["payment"] + 1)
+        ),
+        key=lambda staff: (staff["serving"] + staff["payment"], -staff["serving"]),
+    ):
+        override = [
+            {
+                "station": station,
+                "start": clock_text(int(now_minute)),
+                "end": clock_text(int(horizon) + 1),
+                "staff": count,
+            }
+            for station, count in staff.items()
+        ]
+        sched = wait_model.schedule([*rows, *override], usual, means)
+        waits = np.concatenate(
+            [wait_model.estimates_for_entries([*past, *future], sched, means)[len(past) :] for future in samples]
+        )
+        worst = float(np.quantile(waits, COVERED_SHARE))
+        result = {
+            **staff,
+            "ratePerMinute": round(rate, 1),
+            "p90WaitMinutes": round(worst, 1),
+            "meetsTarget": worst < target,
+        }
+        if worst < target:
+            break
+    if len(_needs) > 64:
+        _needs.clear()
+    _needs[key] = result
+    return result
+
+
+_measured: dict = {}
+
+
+def measured_values(mode: str, profile: Profile, today: dt.date) -> dict:
+    """Expected customers per weekday and arrival shares per profile interval, from measured days."""
+    key = (mode, today, profile.timezone, str(profile.arrivalIntervals))
+    if key in _measured:
+        return _measured[key]
+    history = entries_by_day(mode, profile, today)
+    daily: dict[str, int] = {}
+    days_per_weekday: dict[str, int] = {}
+    for index, weekday in enumerate(WEEKDAYS):
+        counts = [len(entries) for day, entries in history.items() if day.weekday() == index]
+        if counts:
+            daily[weekday] = round(median(counts))
+            days_per_weekday[weekday] = len(counts)
+    intervals = [(minutes_of(item.start), minutes_of(item.end)) for item in profile.arrivalIntervals]
+    counts = [
+        sum(1 for entries in history.values() for minute in entries if start <= minute < end)
+        for start, end in intervals
+    ]
+    total = sum(counts)
+    result = {
+        "days": len(history),
+        "dailyCustomers": daily,
+        "daysPerWeekday": days_per_weekday,
+        # Percent of measured entries in each arrival interval of the profile.
+        "arrivalShares": [round(100 * count / total, 1) for count in counts] if total else None,
+    }
+    if len(_measured) > 16:
+        _measured.clear()
+    _measured[key] = result
+    return result
+
+
+def effective_profile(mode: str, profile: Profile) -> tuple[Profile, dict]:
+    """The profile with measured values in place of the expected customers and arrival pattern, where on."""
+    measured = measured_values(mode, profile, clock.now().astimezone(profile.zone).date())
+    update = {}
+    if profile.autoDailyCustomers and measured["dailyCustomers"]:
+        update["dailyCustomers"] = {**profile.dailyCustomers, **measured["dailyCustomers"]}
+    if profile.autoArrivalPattern and measured["arrivalShares"]:
+        update["arrivalIntervals"] = [
+            item.model_copy(update={"weight": share})
+            for item, share in zip(profile.arrivalIntervals, measured["arrivalShares"], strict=True)
+        ]
+    return profile.model_copy(update=update), measured

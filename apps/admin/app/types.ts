@@ -80,8 +80,9 @@ export type ShiftPlan = {
     rows: ShiftRow[];
     slots: SuggestedSlot[];
     targetMinutes: number;
-    expectedCustomers: number;
+    measured: boolean;
+    expectedCustomers: number | null;
     customersFrom: number;
-    sharesFrom: number;
+    sameWeekday: boolean;
   };
 };

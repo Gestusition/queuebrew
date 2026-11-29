@@ -19,7 +19,7 @@ function planState(plan: ShiftPlan): string {
   }
   if (plan.source === "auto") return `Automatic plan for ${day}. Wait estimates use it.`;
   return plan.autoStaffing
-    ? `No plan for ${day}: automatic plans are made for today and later dates. Estimates use the usual staff.`
+    ? `No plan for ${day}: the automatic plan needs measured days, and only plans today and later dates. Estimates use the usual staff.`
     : `No plan for ${day}. Estimates use the usual staff of every station.`;
 }
 
@@ -34,7 +34,7 @@ export function ShiftPlanEditor({ config, onConfigChange }: { config: AppConfig;
   const usual = profile.stations.map((station) => `${station.name.toLowerCase()} ${station.staff}`).join(", ");
   const suggestion = plan?.suggestion;
   const customersSource = suggestion
-    ? suggestion.customersFrom ? `median of ${suggestion.customersFrom} earlier ${formatDate(plan?.date ?? "").split(",")[0]}s` : "cafeteria profile"
+    ? `median of ${suggestion.customersFrom} measured ${suggestion.sameWeekday ? `${formatDate(plan?.date ?? "").split(",")[0]}s` : `day${suggestion.customersFrom === 1 ? "" : "s"}`}`
     : "";
 
   const load = useCallback(async (day: string) => {
@@ -78,7 +78,7 @@ export function ShiftPlanEditor({ config, onConfigChange }: { config: AppConfig;
     setSaving(true);
     setStatus(null);
     try {
-      const response = await postJson("/api/admin/config", { ...profile, autoStaffing: next });
+      const response = await postJson("/api/admin/config", { ...config.stored, autoStaffing: next });
       if (!response.ok) throw new Error((await response.text()).trim() || "The setting could not be saved.");
       onConfigChange(await response.json());
       await load(date);
@@ -111,10 +111,13 @@ export function ShiftPlanEditor({ config, onConfigChange }: { config: AppConfig;
               <input type="date" value={date} onChange={(event) => { setStatus(null); if (event.target.value) void load(event.target.value); }} />
             </label>
           </div>
-          {plan && suggestion && suggestion.expectedCustomers === 0 && (
-            <p className={styles.planState}>No customers expected on {formatDate(plan.date)}; the usual staff are enough.</p>
+          {plan && suggestion && !suggestion.measured && (
+            <p className={styles.planState}>
+              No measured days yet. The automatic plan is built from door counts of earlier service days, so it starts after the
+              first day the door counter records; until then the usual staff apply.
+            </p>
           )}
-          {plan && suggestion && suggestion.expectedCustomers > 0 && (
+          {plan && suggestion && suggestion.measured && (
             <>
               <p className={styles.planState}>
                 Suggested for {formatDate(plan.date)}: {suggestion.expectedCustomers} expected customers ({customersSource}).
@@ -123,7 +126,7 @@ export function ShiftPlanEditor({ config, onConfigChange }: { config: AppConfig;
                 <table className={styles.suggestionTable}>
                   <thead>
                     <tr>
-                      <th>Time</th><th>{stationName("serving")}</th><th>Of them, soup and rice / main dish</th>
+                      <th>Time</th><th>{stationName("serving")}</th><th>Of them, soup and side dish / main dish</th>
                       <th>{stationName("payment")}</th><th>Expected entries</th><th>90% wait under</th>
                     </tr>
                   </thead>
@@ -201,7 +204,7 @@ export function ShiftPlanEditor({ config, onConfigChange }: { config: AppConfig;
             </button>
             {plan?.source === "manual" && profile.autoStaffing && (
               <button type="button" className={styles.secondaryButton} disabled={saving}
-                onClick={() => void send("/api/admin/shift-plan/auto", { date }, (next) => `Automatic plan in use for ${formatDate(next.date)}.`)}>
+                onClick={() => void send("/api/admin/shift-plan/auto", { date }, (next) => next.source === "auto" ? `Automatic plan in use for ${formatDate(next.date)}.` : `Saved plan removed for ${formatDate(next.date)}; the usual staff apply until measured days allow an automatic plan.`)}>
                 Use automatic plan
               </button>
             )}

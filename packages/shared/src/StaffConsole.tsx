@@ -119,7 +119,7 @@ export function StaffConsole({ backHref, headerActions }: { backHref?: string; h
             )}
             <section className={styles.today} aria-label="Staffing today">
               <StaffingLine plan={today.plan} profile={config?.profile ?? null} />
-              <ActionList actions={today.actions.filter((action) => action.kind === "change")} profile={config?.profile ?? null} />
+              <ActionList actions={today.actions.filter((action) => action.kind === "change" || action.kind === "addNow")} profile={config?.profile ?? null} />
             </section>
             <section className={styles.panel} aria-labelledby="register-heading">
               <h2 id="register-heading">Register</h2>

@@ -127,7 +127,11 @@ def api_health():
 
 @app.get("/api/config")
 def cafeteria_config():
-    return {"profile": get_profile().model_dump(), "mode": datamode.current_mode()}
+    """The profile in effect (measured values where automatic), the profile as saved, and the measurements."""
+    stored = get_profile()
+    mode = datamode.current_mode()
+    effective, measured = staffing.effective_profile(mode, stored)
+    return {"profile": effective.model_dump(), "stored": stored.model_dump(), "measured": measured, "mode": mode}
 
 
 @app.post("/api/admin/config", dependencies=[Depends(limit_admin_write)])
@@ -135,7 +139,7 @@ def update_cafeteria_config(profile: Profile, admin: dict = Depends(require_admi
     saved = save_profile(profile, admin["email"])
     # Automatic plans from today on follow the new profile.
     staffing.forget_automatic_plans(clock.real_now().astimezone(saved.zone).date())
-    return {"profile": saved.model_dump(), "mode": datamode.current_mode()}
+    return cafeteria_config()
 
 
 @app.get("/api/admin/model", dependencies=[Depends(limit_heavy_read)])

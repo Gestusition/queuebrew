@@ -9,6 +9,8 @@ export type PlanSlot = {
   end: string;
   suggestedServing: number;
   suggestedPayment: number;
+  soup: number | null;
+  main: number | null;
   serving: number;
   payment: number;
   expectedEntries: number;
@@ -20,9 +22,11 @@ export type TodayPlan = {
   date: string;
   isToday: boolean;
   source: "manual" | "auto" | "usual";
-  needed: (Staffing & { at: string; now: boolean }) | null;
-  expectedCustomers: number;
-  expectedToday: number;
+  needed: (Staffing & { ratePerMinute: number; p90WaitMinutes: number; meetsTarget: boolean }) | null;
+  measured: boolean;
+  customersFrom: number;
+  expectedCustomers: number | null;
+  expectedToday: number | null;
   expectedSoFar: number;
   entriesSoFar: number;
   now: Staffing;
@@ -30,6 +34,7 @@ export type TodayPlan = {
   slots: PlanSlot[];
 };
 export type Action =
+  | { kind: "addNow"; serving: number; payment: number; fromServing: number; fromPayment: number; ratePerMinute: number }
   | { kind: "longWait"; waitMinutes: number; station: StationId }
   | { kind: "change"; at: string; inMinutes: number; serving: number; payment: number; fromServing: number; fromPayment: number }
   | { kind: "busier"; percent: number; entries: number; expected: number }
@@ -57,6 +62,15 @@ export function actionText(action: Action, profile: CafeteriaProfile | null): { 
         detail: `Send one more person to the ${station[action.station].toLowerCase()}, where the line is slowest now.`,
         urgent: true,
       };
+    case "addNow": {
+      const parts = [changeText(action.fromServing, action.serving, station.serving), changeText(action.fromPayment, action.payment, station.payment)]
+        .filter(Boolean).join(", ");
+      return {
+        title: `Add people now: ${parts}`,
+        detail: `The door counter measured ${action.ratePerMinute} people a minute over the last 15 minutes; with the staff now the wait will pass the alert.`,
+        urgent: true,
+      };
+    }
     case "change": {
       const parts = [changeText(action.fromServing, action.serving, station.serving), changeText(action.fromPayment, action.payment, station.payment)]
         .filter(Boolean).join(", ");
@@ -90,7 +104,7 @@ export function actionText(action: Action, profile: CafeteriaProfile | null): { 
       const day = new Date(`${action.date}T12:00:00`).toLocaleDateString("en", { weekday: "long", month: "short", day: "numeric" });
       const changes = action.rows.map((row) => `${station[row.station]} ${row.staff} from ${row.start} to ${row.end}`).join("; ");
       return {
-        title: `Next service: ${day}, ${action.expectedCustomers} customers expected`,
+        title: `Next service: ${day}, about ${action.expectedCustomers} customers from measured days`,
         detail: changes
           ? `${action.source === "manual" ? "Saved plan" : "Plan"}: ${changes}. The usual staff the rest of the day.`
           : "The usual staff are enough all day.",
@@ -151,7 +165,9 @@ export function PlanTable({ plan, profile }: { plan: TodayPlan; profile: Cafeter
         <tbody>{plan.slots.map((slot) => (
           <tr key={slot.start} data-current={slot.current} aria-current={slot.current ? "time" : undefined}>
             <td>{slot.start} to {slot.end}{slot.current ? " (now)" : ""}</td>
-            <td>{slot.suggestedServing}</td>
+            <td>{slot.suggestedServing}{slot.soup !== null && slot.main !== null
+              ? ` (${slot.soup} soup and side, ${slot.main} main)`
+              : slot.suggestedServing === 1 ? " (serves all items)" : ""}</td>
             <td>{slot.suggestedPayment}</td>
             <td>{slot.serving === slot.suggestedServing && slot.payment === slot.suggestedPayment ? "Same" : `${slot.serving} / ${slot.payment}`}</td>
             <td>{slot.expectedEntries}</td>

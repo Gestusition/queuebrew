@@ -11,7 +11,7 @@ import datetime as dt
 
 from cafeteria import Profile, minutes_of
 from shifts import staff_now
-from staffing import cached_suggestion, resolved_plan
+from staffing import cached_suggestion, needed_now, resolved_plan
 from wait_model import CLOSE_MINUTE, split_serving
 
 UPCOMING_MINUTES = 15
@@ -52,13 +52,13 @@ def plan_overview(
         for slot in suggestion["slots"]
     )
 
-    # The day to staff: today while it still has service, else the next day with customers.
+    # The day to staff: today while it still has service, else the next day measurements can plan.
     focus, focus_suggestion, focus_rows, focus_source = today, suggestion, rows, source
-    if now_minute >= CLOSE_MINUTE or not suggestion["expectedCustomers"]:
+    if now_minute >= CLOSE_MINUTE or not suggestion["measured"]:
         for offset in range(1, 8):
             day = today + dt.timedelta(days=offset)
             upcoming = cached_suggestion(mode, profile, day)
-            if upcoming["expectedCustomers"]:
+            if upcoming["measured"]:
                 focus, focus_suggestion = day, upcoming
                 focus_rows, focus_source = resolved_plan(mode, day)
                 break
@@ -74,6 +74,9 @@ def plan_overview(
                 # Staff the automatic plan suggests, and the staff of the plan in force.
                 "suggestedServing": slot["serving"],
                 "suggestedPayment": slot["payment"],
+                # How the suggested counter staff split between soup and side dish, and main dish.
+                "soup": slot["soup"],
+                "main": slot["main"],
                 "serving": planned["serving"],
                 "payment": planned["payment"],
                 "expectedEntries": slot["expectedEntries"],
@@ -84,23 +87,11 @@ def plan_overview(
                 "current": is_today and start <= now_minute < end,
             }
         )
-    current = next((slot for slot in slots if slot["current"]), None)
-    peak = max(
-        slots,
-        key=lambda slot: (slot["suggestedServing"] + slot["suggestedPayment"], -minutes_of(slot["start"])),
-        default=None,
-    )
-    shown = current or peak
-    needed = (
-        {
-            "serving": shown["suggestedServing"],
-            "payment": shown["suggestedPayment"],
-            "at": shown["start"],
-            "now": current is not None,
-        }
-        if shown
-        else None
-    )
+    # Staff needed now comes from today's measured entries only.
+    seconds = profile.service_seconds()
+    if estimate.get("paceFactor"):
+        seconds = [value / estimate["paceFactor"] for value in seconds]
+    needed = needed_now(profile, mode, today, entry_minutes, now_minute, rows, seconds)
     changes = sorted({minutes_of(row[key]) for row in rows for key in ("start", "end")})
     following = next(
         (minute for minute in changes if minute > now_minute and staff_now(rows, usual, minute) != now_staff), None
@@ -112,6 +103,17 @@ def plan_overview(
     entries_so_far = sum(1 for minute in entry_minutes if minute <= now_minute)
 
     actions = []
+    if needed and (needed["serving"] > now_staff["serving"] or needed["payment"] > now_staff["payment"]):
+        actions.append(
+            {
+                "kind": "addNow",
+                "serving": needed["serving"],
+                "payment": needed["payment"],
+                "fromServing": now_staff["serving"],
+                "fromPayment": now_staff["payment"],
+                "ratePerMinute": needed["ratePerMinute"],
+            }
+        )
     if estimate.get("longWait"):
         actions.append(
             {
@@ -150,8 +152,8 @@ def plan_overview(
     if short:
         # A plan saved by hand with fewer people than the suggestion for a half-hour still to come.
         actions.append({"kind": "understaffed", "date": focus.isoformat(), "isToday": is_today, **short})
-    if not is_today:
-        # After closing, or on a day without customers, the next service day is what to prepare.
+    if not is_today and focus_suggestion["measured"]:
+        # After closing, or on a day without service, the next measured day is what to prepare.
         actions.append(
             {
                 "kind": "nextDay",
@@ -168,6 +170,8 @@ def plan_overview(
             "source": focus_source,
             "needed": needed,
             "expectedCustomers": focus_suggestion["expectedCustomers"],
+            "measured": focus_suggestion["measured"],
+            "customersFrom": focus_suggestion["customersFrom"],
             "expectedToday": suggestion["expectedCustomers"],
             "expectedSoFar": round(expected_so_far),
             "entriesSoFar": entries_so_far,

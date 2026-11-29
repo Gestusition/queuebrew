@@ -31,6 +31,9 @@
 .shiftRow { grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)) 38px; }
 .planState { margin: 16px 0; color: #4a5566; font-size: 13px; line-height: 1.5; }
 .saveSpacing { margin-top: 22px; }
+.autoRow { display: flex; align-items: center; gap: 12px; margin: -4px 0 14px; color: #4a5566; font-size: 13px; line-height: 1.45; }
+.autoRow strong { color: #30343b; }
+.field input:disabled { background: #eef3ff; color: #253047; }
 .suggestionScroll { overflow-x: auto; margin-top: 4px; }
 .suggestionTable { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
 .suggestionTable th { padding: 10px 12px; color: #5f6b7a; font-weight: 600; white-space: nowrap; }

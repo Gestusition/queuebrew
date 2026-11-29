@@ -3,7 +3,7 @@
 It stands in for the Arduino and the door counter. Customers arrive with a time-varying
 Poisson process shaped by the cafeteria profile, and the door sensor reports each entry, with
 configurable missed and double counts. Everyone who enters joins the line, as the wait model
-assumes: the serving counter (soup and rice, then the main dish and sides) and the register.
+assumes: the serving counter (soup and side dish, then the main dish and sides) and the register.
 When a customer leaves the register, the circuit records a payment, as staff would with
 "Payment done"; payments are not affected by the sensor error rates. Exits through the door are
 not simulated: the wait model does not use them.
@@ -11,7 +11,7 @@ not simulated: the wait model does not use them.
 Each step's service time is gamma distributed with the profile's measured mean and standard
 deviation. The serving counter and the register have their usual staff from the profile,
 except where the simulated day's shift plan says otherwise; a staff member who goes off shift
-finishes the current customer. The counter's staff are split between soup and rice and the
+finishes the current customer. The counter's staff are split between soup and side dish and the
 main dish the way the API's wait model splits them; one person alone serves each customer both
 steps in turn.
 """
@@ -37,7 +37,7 @@ class ProfileError(ValueError):
 
 
 def split_serving(staff: int, soup_seconds: float, main_seconds: float) -> tuple[int, int]:
-    """Staff at soup and rice and at the main dish; each extra person goes where the counter is slowest."""
+    """Staff at soup and side dish and at the main dish; each extra person goes where the counter is slowest."""
     soup, main = 1, 1
     for _ in range(staff - 2):
         if soup / soup_seconds <= main / main_seconds:
@@ -49,17 +49,24 @@ def split_serving(staff: int, soup_seconds: float, main_seconds: float) -> tuple
 
 @dataclass
 class Step:
-    """Soup and rice, main dish, or payment, with the people serving it now."""
+    """Soup and side dish, main dish, or payment, with the people serving it now.
+
+    `items` are (mean, standard deviation) seconds of what each customer gets at this step; the
+    person serving soup also serves the side dish, so those two items share a step.
+    """
 
     id: str
-    service_seconds: float
-    service_sd_seconds: float
+    items: list
     staff: int = 1
     busy: int = 0
     queue: deque = field(default_factory=deque)
     # A lone counter worker serves soup and the main dish in one go; the main dish step is then skipped.
     combined_with: "Step | None" = None
     skipped: bool = False
+
+    @property
+    def mean_seconds(self) -> float:
+        return sum(mean for mean, _ in self.items)
 
 
 class VirtualCircuit:
@@ -84,13 +91,18 @@ class VirtualCircuit:
         try:
             zone = ZoneInfo(profile["timezone"])
             usual = {station["id"]: int(station["staff"]) for station in profile["stations"]}
-            steps = [
-                Step(task["id"], float(task["seconds"]), float(task["sdSeconds"]))
+            items = {
+                task["id"]: (float(task["seconds"]), float(task["sdSeconds"]))
                 for station in profile["stations"]
                 for task in station["tasks"]
+            }
+            if set(items) != {"soup", "side", "main", "payment"} or set(usual) != {"serving", "payment"}:
+                raise ValueError("serving counter (soup, side dish, main dish) and payment")
+            steps = [
+                Step("soup", [items["soup"], items["side"]]),
+                Step("main", [items["main"]]),
+                Step("payment", [items["payment"]]),
             ]
-            if [step.id for step in steps] != ["soup", "main", "payment"] or set(usual) != {"serving", "payment"}:
-                raise ValueError("serving counter and payment stations")
             missing = [
                 key
                 for key in ("dailyCustomers", "arrivalIntervals", "sensorMissRate", "sensorDoubleCountRate")
@@ -184,7 +196,7 @@ class VirtualCircuit:
         serving = self.staff_at("serving", moment)
         alone = serving <= 1
         soup.combined_with, main.skipped = (main if alone else None), alone
-        soup.staff, main.staff = (1, 1) if alone else split_serving(serving, soup.service_seconds, main.service_seconds)
+        soup.staff, main.staff = (1, 1) if alone else split_serving(serving, soup.mean_seconds, main.mean_seconds)
         payment.staff = self.staff_at("payment", moment)
         for index, step in enumerate(self.steps):
             while step.queue and (step.skipped or step.busy < step.staff):
@@ -216,10 +228,8 @@ class VirtualCircuit:
     def service_time(self, step: Step) -> float:
         if step.skipped:
             return 0.0
-        seconds = self.sample(step.service_seconds, step.service_sd_seconds)
-        if step.combined_with is not None:
-            seconds += self.sample(step.combined_with.service_seconds, step.combined_with.service_sd_seconds)
-        return seconds
+        parts = step.items + (step.combined_with.items if step.combined_with is not None else [])
+        return sum(self.sample(mean, sd) for mean, sd in parts)
 
     def start_service(self, moment: datetime, index: int, customer_id: int) -> None:
         step = self.steps[index]

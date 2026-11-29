@@ -13,7 +13,7 @@ PROFILE = json.loads(
 )
 # Monday 2026-11-16 in Istanbul (UTC+3): service runs 11:30-15:00 local, 08:30-12:00 UTC.
 MONDAY_OPEN = datetime(2026, 11, 16, 8, 0, tzinfo=UTC)
-# The recommended IE plan S4 at one serving counter: 4 people 12:00-12:30 (two at soup and rice,
+# The recommended IE plan S4 at one serving counter: 4 people 12:00-12:30 (two at soup and side dish,
 # two at the main dish), 3 people 12:30-13:00 (the extra one at the main dish), a second cashier
 # 12:00-12:30.
 PLAN_S4 = [
@@ -185,7 +185,7 @@ class SimulationStartupTest(unittest.TestCase):
         circuit = VirtualCircuit(quiet_sensors(PROFILE), seed=1)
         with self.assertRaises(ProfileError):
             circuit.apply_profile({**PROFILE, "stations": THREE_STATIONS})
-        self.assertEqual([step.service_sd_seconds for step in circuit.steps], [2.69, 4.0, 6.85])
+        self.assertEqual([step.items for step in circuit.steps], [[(6.1, 1.42), (8.72, 2.28)], [(19.26, 4.0)], [(13.62, 6.85)]])
         with self.assertRaises(ProfileError):
             VirtualCircuit({key: value for key, value in PROFILE.items() if key != "dailyCustomers"})
 

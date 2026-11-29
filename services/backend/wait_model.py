@@ -1,7 +1,7 @@
 """Queueing-time estimate from door entries and the shift plan (Industrial Engineering model, version 2b).
 
 The model answers "if I enter now, how many minutes will I queue?" for the serving line
-soup and rice, main dish, payment. Service time is not included. Its inputs are the door
+soup and side dish, main dish, payment. Service time is not included. Its inputs are the door
 entries of the day (entry direction only), the shift plan, and the clock.
 
 A deterministic fluid model passes the entries through the three stations at
@@ -59,7 +59,7 @@ def load_model() -> dict:
 
 
 def split_serving(staff: int, soup_seconds: float, main_seconds: float) -> tuple[float, float]:
-    """How the serving counter's staff share soup and rice and the main dish, as the model needs them.
+    """How the serving counter's staff share soup and side dish and the main dish, as the model needs them.
 
     Each extra person goes where the counter is slowest, as the IE plans do (2: one each,
     3: a second at the main dish, 4: two each). One person alone does both steps for each
@@ -81,7 +81,7 @@ def schedule(rows: list[dict], usual_staff: dict[str, int], mean_service_seconds
     """Staffing -> {model station index: [(start, end, staff)]} in minutes after 11:30.
 
     `usual_staff` and the shift plan `rows` count people at the serving counter and the register;
-    the counter's staff are split between soup and rice and the main dish. Each station starts
+    the counter's staff are split between soup and side dish and the main dish. Each station starts
     with its usual staff all day, and plan rows override their own times.
     """
     soup_seconds, main_seconds = mean_service_seconds[0], mean_service_seconds[1]

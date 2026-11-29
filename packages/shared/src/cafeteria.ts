@@ -7,7 +7,7 @@ export type Period = { label: string; startHour: number; endHour: number };
 export type ArrivalInterval = { start: string; end: string; weight: number };
 export type StationId = "serving" | "payment";
 export const STATION_IDS: StationId[] = ["serving", "payment"];
-export type Task = { id: "soup" | "main" | "payment"; name: string; seconds: number; sdSeconds: number };
+export type Task = { id: "soup" | "side" | "main" | "payment"; name: string; seconds: number; sdSeconds: number };
 export type Station = { id: StationId; name: string; staff: number; tasks: Task[] };
 export type Weekday = "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
 export const WEEKDAYS: Weekday[] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
@@ -23,12 +23,21 @@ export type CafeteriaProfile = {
   stations: Station[];
   waitAlertMinutes: number;
   autoStaffing: boolean;
+  autoDailyCustomers: boolean;
+  autoArrivalPattern: boolean;
   sensorMissRate: number;
   sensorDoubleCountRate: number;
 };
 
 export type DataMode = "live" | "simulation";
-export type AppConfig = { profile: CafeteriaProfile; mode: DataMode };
+export type Measured = {
+  days: number;
+  dailyCustomers: Partial<Record<Weekday, number>>;
+  daysPerWeekday: Partial<Record<Weekday, number>>;
+  arrivalShares: number[] | null;
+};
+// `profile` is in effect (measured values where automatic); `stored` is what admins edit.
+export type AppConfig = { profile: CafeteriaProfile; stored: CafeteriaProfile; measured: Measured; mode: DataMode };
 
 export function titleCase(value: string): string {
   return value.replace(/-/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());

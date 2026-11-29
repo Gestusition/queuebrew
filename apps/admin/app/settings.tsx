@@ -58,7 +58,7 @@ export function SettingsView({ config, onConfigChange, demoEnabled, onDemoChange
         </div>
       </section>
       {simulation && <SimulationPanel />}
-      <ProfileEditor profile={config.profile} onSaved={(profile) => onConfigChange({ ...config, profile })} />
+      <ProfileEditor config={config} onSaved={onConfigChange} />
       <UsersPanel />
     </div>
   );

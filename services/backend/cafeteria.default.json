@@ -69,13 +69,19 @@
       "tasks": [
         {
           "id": "soup",
-          "name": "Soup and rice",
-          "seconds": 14.82,
-          "sdSeconds": 2.69
+          "name": "Soup",
+          "seconds": 6.1,
+          "sdSeconds": 1.42
+        },
+        {
+          "id": "side",
+          "name": "Side dish (rice or pasta)",
+          "seconds": 8.72,
+          "sdSeconds": 2.28
         },
         {
           "id": "main",
-          "name": "Main dish and sides",
+          "name": "Main dish",
           "seconds": 19.26,
           "sdSeconds": 4.0
         }

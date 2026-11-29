@@ -114,11 +114,11 @@ test.describe.serial("live cafeteria journey", () => {
       expect(initial).toMatchObject({ hasData: false, lastEntryAt: null, heatmap: [] });
       expect(initial.estimate, "no earlier day with payments: the plain model").toMatchObject({ method: "model", paceFactor: null, payRatio: null, paidToday: 0 });
       expect(initial.estimate).toMatchObject({
-        entriesToday: 0, entriesLast15: 0, staffSource: "auto", waitAlertMinutes: 10, longWait: false,
+        entriesToday: 0, entriesLast15: 0, staffSource: "usual", waitAlertMinutes: 10, longWait: false,
       });
       expect(["ready", "closed"]).toContain(initial.estimate.status);
-      expect(initial.estimate.staff.serving, "today has an automatic plan; never below the usual staff").toBeGreaterThanOrEqual(2);
-      expect(initial.estimate.staff.payment).toBeGreaterThanOrEqual(1);
+      expect(initial.estimate.staff, "no measured days: the usual staff").toEqual({ serving: 2, payment: 1 });
+      expect(initial.estimate.plan, "plans come from measurements only").toMatchObject({ measured: false, needed: null, expectedToday: null, slots: [] });
       expect((await student.get("/api/admin/model")).status()).toBe(403);
       expect((await student.get("/api/admin/shift-plan")).status()).toBe(403);
       expect((await student.get("/api/payments/today")).status()).toBe(403);
@@ -137,7 +137,7 @@ test.describe.serial("live cafeteria journey", () => {
         expect(invalid.status(), `party size ${partySize}`).toBe(400);
         expect(await invalid.text()).toContain("Invalid payment");
       }
-      expect((await student.post("/api/admin/config", { data: config.profile })).status()).toBe(403);
+      expect((await student.post("/api/admin/config", { data: config.stored })).status()).toBe(403);
 
       expect(await (await admin.get("/api/admin/model")).json()).toEqual({
         mode: "live",
@@ -186,7 +186,7 @@ test.describe.serial("live cafeteria journey", () => {
       expect((await admin.post("/api/simulation", { data: { speed: 10 } })).status()).toBe(409);
       expect((await request.get(`${apiURL}/api/simulation/clock`, { headers: SENSOR })).status()).toBe(409);
 
-      const invalidProfile = await admin.post("/api/admin/config", { data: { ...config.profile, closeTime: config.profile.openTime } });
+      const invalidProfile = await admin.post("/api/admin/config", { data: { ...config.stored, closeTime: config.stored.openTime } });
       expect(invalidProfile.status()).toBe(400);
       expect(await invalidProfile.text()).toContain("Closing time must be after opening time");
 
@@ -363,13 +363,25 @@ test.describe.serial("live cafeteria journey", () => {
       await expect(page.getByRole("heading", { name: "Cafeteria profile" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Simulation" })).toHaveCount(0);
       await page.getByRole("spinbutton", { name: /^Long wait alert/ }).fill("12");
-      await page.getByLabel("Step 2 name").fill("Main course");
+      await page.getByLabel("Main dish name").fill("Main course");
+      await expect(page.getByLabel("Soup seconds per customer")).toHaveValue("6.1");
+      await expect(page.getByLabel("Side dish seconds per customer")).toHaveValue("8.72");
+      // Expected customers and the arrival pattern follow measured days by default; with none yet, the entered values stay editable.
+      for (const name of ["Automatic expected customers", "Automatic arrival pattern"]) {
+        await expect(page.getByRole("switch", { name })).toHaveAttribute("aria-checked", "true");
+      }
+      await expect(page.getByText("No measured days yet:", { exact: false })).toHaveCount(2);
+      await expect(page.getByRole("spinbutton", { name: "Monday" })).toBeEditable();
+      await page.getByRole("switch", { name: "Automatic arrival pattern" }).click();
       await page.getByRole("button", { name: "Save profile" }).click();
       await expect(page.getByText("Settings saved.", { exact: false })).toBeVisible();
       const saved = await (await context.request.get(`${surfaces.admin}/api/config`)).json();
       expect(saved.profile.waitAlertMinutes).toBe(12);
+      expect(saved.stored).toMatchObject({ autoDailyCustomers: true, autoArrivalPattern: false });
+      expect(saved.measured).toMatchObject({ days: 0, dailyCustomers: {}, arrivalShares: null });
       expect(saved.profile.stations[0]).toMatchObject({ id: "serving", staff: 2 });
-      expect(saved.profile.stations[0].tasks[1]).toEqual({ id: "main", name: "Main course", seconds: 19.26, sdSeconds: 4 });
+      expect(saved.profile.stations[0].tasks.map((task: { id: string }) => task.id)).toEqual(["soup", "side", "main"]);
+      expect(saved.profile.stations[0].tasks[2]).toEqual({ id: "main", name: "Main course", seconds: 19.26, sdSeconds: 4 });
 
       await page.getByLabel("Closing time").fill("05:00");
       await page.getByRole("button", { name: "Save profile" }).click();
@@ -381,30 +393,17 @@ test.describe.serial("live cafeteria journey", () => {
       await expect(page.getByText("new-staff@queuebrew.test is now staff.")).toBeVisible();
       await expect(page.getByLabel("Role for new-staff@queuebrew.test")).toHaveValue("staff");
 
-      // Today starts with the automatic plan: the staff each half-hour needs.
-      await page.getByRole("button", { name: "Shifts" }).click();
+      // Without measured days there is no automatic plan or expected count; the usual staff apply.
+      await page.getByRole("button", { name: "Shifts", exact: true }).click();
       const automatic = page.getByRole("switch", { name: "Plan the staff automatically" });
       await expect(automatic).toHaveAttribute("aria-checked", "true");
-      await expect(page.getByText("Automatic plan for", { exact: false })).toBeVisible();
-      const automaticToday = await (await context.request.get(`${surfaces.admin}/api/admin/shift-plan`)).json();
-      // A Monday's suggestion is shown per half-hour; a day without expected customers only says so.
-      const serviceDate = page.getByLabel("Service date");
-      await serviceDate.fill("2026-01-05");
-      await expect(page.getByRole("cell", { name: "12:00 to 12:30" })).toBeVisible();
-      await serviceDate.fill("2026-01-04");
-      await expect(page.getByText("No customers expected on Sunday, Jan 4", { exact: false })).toBeVisible();
-      await serviceDate.fill(automaticToday.today);
-      await expect(page.getByText("This is today.", { exact: false })).toBeVisible();
-      expect(automaticToday).toMatchObject({ source: "auto", autoStaffing: true });
-      expect(automaticToday.rows).toEqual(automaticToday.suggestion.rows);
-      expect(automaticToday.suggestion.slots.map((slot: { start: string }) => slot.start)).toEqual(
-        ["11:30", "12:00", "12:30", "13:00", "13:30", "14:00", "14:30"],
-      );
-      // A Monday with the profile's 500 customers needs more than the usual three people at the peak.
-      const monday = (await (await context.request.get(`${surfaces.admin}/api/admin/shift-plan?date=2026-01-05`)).json()).suggestion;
-      expect(monday.expectedCustomers).toBe(500);
-      expect(monday.slots[1].serving + monday.slots[1].payment).toBeGreaterThan(3);
-      expect(monday.slots[1].soup + monday.slots[1].main, "the counter's people are split between its two steps").toBe(monday.slots[1].serving);
+      await expect(page.getByText("No measured days yet.", { exact: false })).toBeVisible();
+      const unmeasured = await (await context.request.get(`${surfaces.admin}/api/admin/shift-plan`)).json();
+      expect(unmeasured).toMatchObject({ source: "usual", autoStaffing: true, rows: [], suggestion: { measured: false, expectedCustomers: null, slots: [] } });
+      expect((await (await context.request.get(`${surfaces.admin}/api/admin/shift-plan?date=2026-01-05`)).json()).suggestion.measured).toBe(false);
+      await page.getByRole("button", { name: "Dashboard", exact: true }).click();
+      await expect(page.getByText("The daily plan is built from measured days only.", { exact: false })).toBeVisible();
+      await page.getByRole("button", { name: "Shifts", exact: true }).click();
 
       // A plan saved by hand replaces it for the day, until the automatic plan is chosen again.
       const removeButtons = page.getByRole("button", { name: /^Remove shift/ });
@@ -424,17 +423,17 @@ test.describe.serial("live cafeteria journey", () => {
       await page.getByRole("button", { name: "Save shift plan" }).click();
       await expect(page.getByRole("status")).toContainText("Shift end must be after its start");
       await page.getByRole("button", { name: "Use automatic plan" }).click();
-      await expect(page.getByRole("status")).toContainText("Automatic plan in use");
-      expect((await (await context.request.get(`${surfaces.admin}/api/admin/shift-plan`)).json()).source).toBe("auto");
+      await expect(page.getByRole("status")).toContainText("Saved plan removed");
+      expect((await (await context.request.get(`${surfaces.admin}/api/admin/shift-plan`)).json()).source, "no measured days yet").toBe("usual");
 
-      // Turned off, today falls back to the usual staff; turned on, the automatic plan returns.
+      // Turned off, the page says the usual staff apply; turned back on, it waits for measurements again.
       await automatic.click();
       await expect(automatic).toHaveAttribute("aria-checked", "false");
       await expect(page.getByText("Estimates use the usual staff of every station.", { exact: false })).toBeVisible();
       expect((await (await context.request.get(`${surfaces.admin}/api/config`)).json()).profile.autoStaffing).toBe(false);
       await automatic.click();
       await expect(automatic).toHaveAttribute("aria-checked", "true");
-      await expect(page.getByText("Automatic plan for", { exact: false })).toBeVisible();
+      await expect(page.getByText("the automatic plan needs measured days", { exact: false })).toBeVisible();
     } finally {
       await context.close();
     }
@@ -576,9 +575,7 @@ test.describe.serial("live cafeteria journey", () => {
       expect(planned.staff).toEqual({ serving: 3, payment: 1 });
       // The dashboard and staff console read the day's plan: staffing now, and the next change at 13:00.
       expect(planned.plan).toMatchObject({ source: "manual", now: { serving: 3, payment: 1 }, next: { at: "13:00", serving: 2, payment: 1 } });
-      const nowSlot = planned.plan.slots.find((slot: { current: boolean }) => slot.current);
-      expect(nowSlot).toMatchObject({ serving: 3, payment: 1 });
-      expect(planned.plan).toMatchObject({ isToday: true, needed: { now: true, serving: nowSlot.suggestedServing, payment: nowSlot.suggestedPayment } });
+      expect(planned.plan, "no earlier measured day and no entries yet: nothing is estimated from the profile").toMatchObject({ measured: false, needed: null, slots: [] });
 
       // Times relative to the paused clock keep the register busy: it is never idle for 3 minutes.
       const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000);
@@ -654,7 +651,8 @@ test.describe.serial("live cafeteria journey", () => {
         const todo = page.getByRole("list", { name: "What to do now" });
         await expect(todo).toContainText("Long wait: about");
         await expect(todo).toContainText("Send one more person to the");
-        await expect(page.getByRole("heading", { name: /^Staff needed/ })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Daily plan" }), "no measured day before this simulated day").toBeVisible();
+        await expect(todo, "the live door counts call for more people now").toContainText("Add people now:");
         await expect(page.locator("section").filter({ has: page.getByText("Staff needed", { exact: true }) }).locator("strong").first()).toHaveText(/^\d+ \/ \d+$/);
         await hideDevOverlay(page);
         await page.screenshot({ path: testInfo.outputPath("admin-long-wait.png"), fullPage: true });
@@ -716,6 +714,18 @@ test.describe.serial("live cafeteria journey", () => {
       expect(check.overall.count).toBeGreaterThan(0);
       expect(check.overall.calibratedMaeMinutes).not.toBeNull();
 
+      // Yesterday was measured, so today has an automatic plan built from it, and the live door
+      // counts of today give the staff needed for the next half hour.
+      const shifts = await (await admin.get("/api/admin/shift-plan")).json();
+      expect(shifts).toMatchObject({ source: "auto", suggestion: { measured: true } });
+      expect(shifts.suggestion.customersFrom, "only measured simulated days count").toBeGreaterThanOrEqual(1);
+      expect(shifts.suggestion.expectedCustomers).toBeGreaterThanOrEqual(80);
+      expect(shifts.suggestion.slots[1].soup + shifts.suggestion.slots[1].main, "the counter's people are split between its two steps")
+        .toBe(shifts.suggestion.slots[1].serving);
+      expect(estimate.plan).toMatchObject({ measured: true, isToday: true });
+      expect(estimate.plan.needed.serving).toBeGreaterThanOrEqual(2);
+      expect(estimate.plan.needed.ratePerMinute, "60 entries from 11:30 to 11:45, none since").toBeGreaterThanOrEqual(0);
+
       await control({ paused: false });
       await control({ enabled: false });
     } finally {
@@ -769,7 +779,7 @@ test.describe.serial("live cafeteria journey", () => {
       await page.getByRole("button", { name: "Settings" }).click();
       await expect(page.getByRole("heading", { name: "People and roles" })).toBeVisible();
       await audit(page, "admin-settings-desktop");
-      await page.getByRole("button", { name: "Shifts" }).click();
+      await page.getByRole("button", { name: "Shifts", exact: true }).click();
       await expect(page.getByRole("button", { name: "Save shift plan" })).toBeVisible();
       await audit(page, "admin-shifts-desktop");
       await page.getByRole("button", { name: "Model" }).click();

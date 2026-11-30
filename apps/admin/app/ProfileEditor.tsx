@@ -135,6 +135,7 @@ export function ProfileEditor({ config, onSaved }: { config: AppConfig; onSaved:
           <legend>Alerts and staffing</legend>
           <div className={styles.fieldGrid}>
             <NumberField label="Long wait alert" value={draft.waitAlertMinutes} min={1} step={0.5} suffix="min" onChange={(value) => update("waitAlertMinutes", value)} />
+            <NumberField label="Door to line walk" value={draft.walkSeconds} min={0} max={300} step={1} suffix="s" onChange={(value) => update("walkSeconds", value)} />
           </div>
           <div className={styles.settingRow + " " + styles.settingDivider}>
             <div>

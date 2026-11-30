@@ -88,6 +88,8 @@ class Profile(BaseModel):
     # The serving counter (soup and side dish, then the main dish and sides) and the register.
     stations: list[Station] = Field(min_length=2, max_length=2)
     waitAlertMinutes: float = Field(gt=0, le=180)
+    # Walk from the door sensor to the end of the line; it is neither queueing nor service.
+    walkSeconds: float = Field(default=20.0, ge=0, le=300)
     # Suggest each day's shift plan from the expected customers (staffing.py).
     autoStaffing: bool = True
     # Replace the expected customers and the arrival pattern with measured door counts when there are some.

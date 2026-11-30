@@ -120,7 +120,7 @@ Saved values apply to the next estimate at once. Operational limits that are not
 
 Turn on **Admin → Settings → Enable simulation mode** (under the demo switch). `bun run dev` already runs the virtual circuit next to the USB bridge; it idles until simulation mode is on.
 
-Simulation mode runs the whole stack as if a counter were attached. The virtual circuit stands in for the USB card: customers enter by a time-varying Poisson process shaped by the profile and pass the serving counter (soup and side dish, then the main dish) and the register, with gamma-distributed service times that match each step's mean and standard deviation. The counter and the register have their usual staff from the profile, changed by the simulated day's shift plan, and a staff member who goes off shift finishes the current customer. The counter's staff are split between the two steps as the wait model splits them, and one person alone serves each customer both steps in turn. The door sensor reports each entry with the profile's miss and double count rates; exits are not simulated because the wait model does not use them. Entries go in one batch per poll, each with its own simulated time, through the bridge's normal delivery path with event ids and retries.
+Simulation mode runs the whole stack as if a counter were attached. The virtual circuit stands in for the USB card: customers enter by a time-varying Poisson process shaped by the profile, walk the profile's door to line time, and pass the serving counter (soup and side dish, then the main dish) and the register, with gamma-distributed service times that match each step's mean and standard deviation. The counter and the register have their usual staff from the profile, changed by the simulated day's shift plan, and a staff member who goes off shift finishes the current customer. The counter's staff are split between the two steps as the wait model splits them, and one person alone serves each customer both steps in turn. The door sensor reports each entry with the profile's miss and double count rates; exits are not simulated because the wait model does not use them. Entries go in one batch per poll, each with its own simulated time, through the bridge's normal delivery path with event ids and retries.
 
 The API owns the simulated clock. **Admin → Dashboard** and **Settings → Simulation** show the simulated time and a speed slider from 0.25x through real time (1x) to 300x, plus pause, restart day, and next service day. After closing time the clock jumps to the next day with expected customers; anyone still in line leaves without paying at the jump.
 
@@ -243,7 +243,7 @@ Calibration starts once an earlier service day has at least 20 paid people, and 
 
 Counting the line as entries minus payments was also tried and rejected: with 5% of presses missed its error rose from 0.55 to 3.4 minutes, because the count drifts all day.
 
-**Admin → Model** shows today's pace and pay ratio and checks both estimates against the register. Payments are matched first in, first out to the door entries of the same local day, so each paying person gives the time from their entry to the payment; waits over 180 minutes are dropped, and once the register has been idle for 3 minutes, entries from before the previous payment that are still unpaid are skipped. The measured wait minus the profile's total mean service time is compared with the estimate that person would have got at the door, with and without pace (refitted every 15 minutes of each day there), overall and per half-hour, for the last `HISTORY_DAYS` days. Closed days are computed once and cached; the API warms that cache when it starts. Missed presses and people who do not queue distort these measured waits too, so stopwatch pairs (door entry, payment exit) remain the reference. Model inputs, sources, and the validation plan are in [docs/wait-model.md](docs/wait-model.md).
+**Admin → Model** shows today's pace and pay ratio and checks both estimates against the register. Payments are matched first in, first out to the door entries of the same local day, so each paying person gives the time from their entry to the payment; waits over 180 minutes are dropped, and once the register has been idle for 3 minutes, entries from before the previous payment that are still unpaid are skipped, as are entries from more than 15 minutes before the day's first press. The measured wait minus the profile's total mean service time and its door to line walk (20 seconds by default) is compared with the estimate that person would have got at the door, with and without pace (refitted every 15 minutes of each day there), overall and per half-hour, for the last `HISTORY_DAYS` days. Closed days are computed once and cached; the API warms that cache when it starts. Missed presses and people who do not queue distort these measured waits too, so stopwatch pairs (door entry, payment exit) remain the reference. Model inputs, sources, and the validation plan are in [docs/wait-model.md](docs/wait-model.md).
 
 ## Sensor setup
 
@@ -251,8 +251,8 @@ Pins, thresholds, and timing are in `hardware/arduino/queuebrew_counter/config.h
 
 | Sensor | TRIG | ECHO |
 | --- | --- | --- |
-| A, first along the entering path | D2 | D3 |
-| B, second along the entering path | D4 | D5 |
+| A, first along the entering path | D2 | D4 |
+| B, second along the entering path | D3 | D5 |
 
 Power the HC-SR04 sensors from 5V and connect their grounds to the Nano ground. The sensors face each other across the doorway as light barriers, at about waist height, with A on the outer side and B offset 20 to 25 cm further inside; below about 10 cm of offset, arm swing makes the direction unreliable.
 

@@ -94,6 +94,16 @@ void finishPassage() {
     emitCount(true);
   } else if (complete && bOnFirst && bOffFirst) {
     emitCount(false);
+  } else if (complete) {
+    // Orders disagree (beams close together or a person turning): the beam whose blocked
+    // interval is centred earlier was crossed first. Twice the midpoint avoids overflow.
+    long aMid = (long)(onAt[SENSOR_A] - onAt[SENSOR_B]) + (long)(offAt[SENSOR_A] - onAt[SENSOR_B]);
+    long bMid = (long)(offAt[SENSOR_B] - onAt[SENSOR_B]);
+    if (aMid != bMid) {
+      emitCount(aMid < bMid);
+    } else if (DEBUG_EVENTS) {
+      Serial.println(F("passage ignored: both beams centred together"));
+    }
   } else if (DEBUG_EVENTS) {
     Serial.println(complete ? F("passage ignored: blocked and cleared orders disagree")
                             : F("passage ignored: only one beam"));

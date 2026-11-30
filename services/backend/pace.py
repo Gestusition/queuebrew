@@ -72,6 +72,7 @@ def fit(
     mean_service_seconds: list[float],
     now_minute: float,
     ratio: float,
+    walk_minutes: float = 0.0,
 ) -> float | None:
     """Pace factor that best matches today's payments up to `now_minute`, or None without enough presses.
 
@@ -80,14 +81,14 @@ def fit(
     paid = np.sort(np.asarray([minute for minute in paid_minutes if minute <= now_minute], dtype=float))
     if len(paid) < MIN_PAID_TODAY or now_minute - paid[-1] > MAX_PRESS_GAP_MINUTES:
         return None
-    service = sum(mean_service_seconds) / 60
+    # A payment comes one walk and one service time after the door entry's fluid departure.
+    service = sum(mean_service_seconds) / 60 + walk_minutes
     samples = np.arange(max(1.0, service), now_minute - OPEN_MINUTE, 1.0)
     if len(samples) < 10:
         return None
     entries = np.sort(np.maximum(np.asarray([m for m in entry_minutes if m <= now_minute], float) - OPEN_MINUTE, 0))
     curves = departures(entries, sched, np.asarray(mean_service_seconds, float) / 60, now_minute - OPEN_MINUTE)
     observed = np.searchsorted(paid - OPEN_MINUTE, samples, side="right").astype(float)
-    # A payment comes one service time after the fluid queue lets the person through.
     index = np.clip(((samples - service) / STEP_MINUTES).astype(int), 0, curves.shape[1] - 1)
     expected = ratio * curves[:, index]
     weights = np.exp(-(now_minute - OPEN_MINUTE - samples) / HALF_LIFE_MINUTES)

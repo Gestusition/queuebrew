@@ -2,15 +2,18 @@
 // they are compile-time defaults and are not verified on hardware by code review.
 #pragma once
 
+#include <stdint.h>
+
 // The two sensors face each other across the doorway like light barriers.
 // Sensor A is before sensor B along the entering direction, so the two beams
 // must be offset along the walking path (not in the same plane). Direction comes
 // from which beam is blocked and cleared first; an offset of 20 to 25 cm keeps
 // that order clear of arm swing, while under about 10 cm it becomes unreliable.
 // Mount both at about waist height. Both sensors use 5V and GND.
+// Pins match the cafeteria door installation (checked with a pin scan on 2026-11-30).
 const uint8_t A_TRIG = 2;
-const uint8_t A_ECHO = 3;
-const uint8_t B_TRIG = 4;
+const uint8_t A_ECHO = 4;
+const uint8_t B_TRIG = 3;
 const uint8_t B_ECHO = 5;
 
 const unsigned long SERIAL_BAUD = 115200;

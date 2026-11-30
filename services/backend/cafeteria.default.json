@@ -102,6 +102,7 @@
     }
   ],
   "waitAlertMinutes": 10,
+  "walkSeconds": 20,
   "autoStaffing": true,
   "sensorMissRate": 0.01,
   "sensorDoubleCountRate": 0.005

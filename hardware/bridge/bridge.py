@@ -160,7 +160,7 @@ def main(stop: Event | None = None) -> None:
 
 
 def fetch_json(path: str) -> dict:
-    with urllib.request.urlopen(api_request(path), timeout=5) as response:
+    with urllib.request.urlopen(api_request(path), timeout=15) as response:
         return json.loads(response.read())
 
 
@@ -224,13 +224,19 @@ def run_simulation(stop: Event | None = None, poll_seconds: float = 0.5) -> None
             plan = status.get("shiftPlan", [])
             circuit.set_plan(plan)
         entries = circuit.advance(clock)
-        if entries:
-            # One batch per poll keeps API load bounded at high speeds; each entry keeps its own time.
-            batch = {
-                "eventId": str(uuid.uuid4()),
-                "entries": [{"recordedAt": moment.isoformat(), "arrivals": 1} for moment in entries],
-            }
-            deliver(batch, f"{len(entries)} entries up to {entries[-1].isoformat()[11:19]} UTC", post_entries)
+        exits = circuit.take_exits()
+        if entries or exits:
+            # One batch per poll keeps API load bounded at high speeds; each crossing keeps its own time.
+            crossings = sorted(
+                [
+                    *[{"recordedAt": moment.isoformat(), "arrivals": 1} for moment in entries],
+                    *[{"recordedAt": moment.isoformat(), "arrivals": 0, "departures": 1} for moment in exits],
+                ],
+                key=lambda item: item["recordedAt"],
+            )
+            last_time = crossings[-1]["recordedAt"][11:19]
+            batch = {"eventId": str(uuid.uuid4()), "entries": crossings}
+            deliver(batch, f"{len(entries)} entries, {len(exits)} exits up to {last_time} UTC", post_entries)
         payments = circuit.take_payments()
         if payments:
             # Posted after the entries so every payment has its entry recorded first.

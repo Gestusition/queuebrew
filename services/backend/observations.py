@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from model import current_estimate
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from ratelimit import HEAVY_READ, by_user
+from shifts import day_start
 
 router = APIRouter()
 limit_heavy_read = by_user(HEAVY_READ, require_user)
@@ -44,7 +45,8 @@ class ObservationInput(BaseModel):
 class SimulatedEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
     recordedAt: datetime
-    arrivals: int = Field(default=1, ge=1, le=MAX_CROSSINGS, strict=True)
+    arrivals: int = Field(default=1, ge=0, le=MAX_CROSSINGS, strict=True)
+    departures: int = Field(default=0, ge=0, le=MAX_CROSSINGS, strict=True)
 
     @field_validator("recordedAt")
     @classmethod
@@ -55,6 +57,12 @@ class SimulatedEntry(BaseModel):
         if not now - timedelta(days=1) <= value <= now + timedelta(minutes=1):
             raise ValueError("recordedAt is outside the simulated day")
         return value
+
+    @model_validator(mode="after")
+    def not_empty(self):
+        if self.arrivals == 0 and self.departures == 0:
+            raise ValueError("Empty simulated observation")
+        return self
 
 
 class SimulatedEntries(BaseModel):
@@ -80,6 +88,12 @@ def dashboard(_: dict = Depends(require_user)):
                WHERE source = ? AND arrivals > 0 AND recorded_at >= ? AND recorded_at <= ?""",
             (source, clock.iso(now - timedelta(days=HISTORY_DAYS + 1)), clock.iso(now)),
         ).fetchall()
+        # Shown as a door count only; exits never feed the estimate.
+        exits = db.execute(
+            """SELECT COALESCE(SUM(departures), 0) AS total FROM observations
+               WHERE source = ? AND departures > 0 AND recorded_at >= ? AND recorded_at <= ?""",
+            (source, clock.iso(day_start(now)), clock.iso(now)),
+        ).fetchone()
     buckets: dict[tuple[str, int], int] = defaultdict(int)
     for row in history:
         local = datetime.fromisoformat(row["recorded_at"]).astimezone(zone)
@@ -89,6 +103,7 @@ def dashboard(_: dict = Depends(require_user)):
         "lastEntryAt": as_utc(latest["recorded_at"]) if latest else None,
         "dataSource": source,
         "estimate": current_estimate(now),
+        "exitsToday": int(exits["total"]),
         "heatmap": [{"day": day, "hour": hour, "entries": count} for (day, hour), count in sorted(buckets.items())],
         "now": clock.iso(now),
     }
@@ -126,9 +141,9 @@ def add_simulated_entries(batch: SimulatedEntries):
         for index, item in enumerate(batch.entries):
             cursor = db.execute(
                 """INSERT INTO observations (recorded_at, arrivals, departures, event_id, source)
-                   VALUES (?, ?, 0, ?, 'simulation')
+                   VALUES (?, ?, ?, ?, 'simulation')
                    ON CONFLICT(event_id) WHERE event_id IS NOT NULL DO NOTHING""",
-                (clock.iso(item.recordedAt), item.arrivals, f"{batch.eventId}:{index}"),
+                (clock.iso(item.recordedAt), item.arrivals, item.departures, f"{batch.eventId}:{index}"),
             )
             inserted += cursor.rowcount
     if inserted == 0:

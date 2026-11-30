@@ -10,6 +10,7 @@ export type Estimate = {
   entriesLast30: number;
   paidToday: number;
   waitMinutes: number | null;
+  throughMinutes: number | null;
   fluidWaitMinutes: number | null;
   waitAlertMinutes: number;
   longWait: boolean;
@@ -28,6 +29,7 @@ export type Dashboard = {
   lastEntryAt: string | null;
   dataSource: string;
   estimate: Estimate;
+  exitsToday: number;
   heatmap: HeatCell[];
   now?: string;
 };
@@ -46,6 +48,7 @@ export type ModelCheck = {
   historyDays: number;
   days: number;
   serviceMinutes: number;
+  walkMinutes: number;
   payRatio: number | null;
   overall: CheckSummary;
   halfHours: (CheckSummary & { start: string })[];

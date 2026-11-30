@@ -57,6 +57,7 @@ export function demoDashboard(profile: CafeteriaProfile): Dashboard {
       entriesLast30: 86,
       paidToday: Math.round(entriesToday * 0.93),
       waitMinutes: 6.4,
+      throughMinutes: 7.5,
       fluidWaitMinutes: 5.8,
       waitAlertMinutes: profile.waitAlertMinutes,
       longWait: 6.4 >= profile.waitAlertMinutes,
@@ -89,6 +90,7 @@ export function demoDashboard(profile: CafeteriaProfile): Dashboard {
       actions: [{ kind: "change", at: "12:30", inMinutes: 12, serving: 4, payment: 1, fromServing: 4, fromPayment: 2 }],
       outOfRange: [],
     },
+    exitsToday: Math.round(entriesToday * 0.7),
     heatmap,
   };
 }
@@ -105,6 +107,7 @@ export function demoModelCheck(): ModelCheck {
     historyDays: 30,
     days: 3,
     serviceMinutes: 0.8,
+    walkMinutes: 0.33,
     payRatio: 0.96,
     overall: {
       count: 155, measuredMinutes: 4.9, estimateMinutes: 4.2, maeMinutes: 1.6, biasMinutes: -0.7,

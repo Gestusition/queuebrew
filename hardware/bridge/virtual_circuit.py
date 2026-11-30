@@ -72,14 +72,16 @@ class Step:
 class VirtualCircuit:
     def __init__(self, profile: dict, seed: int | None = None):
         self.random = random.Random(seed)
+        self.exit_random = random.Random(None if seed is None else seed + 10_000)
         self.sequence = itertools.count()
         self.events: list = []
         self.clock: datetime | None = None
         self.in_line: set[int] = set()
         self.plan: list[dict] = []
         self.usual_staff: dict[str, int] = {}
-        # Register payment times (party size 1) not yet taken by the bridge.
+        # Register payment and door exit times not yet taken by the bridge.
         self.payments: list[datetime] = []
+        self.exits: list[datetime] = []
         self.apply_profile(profile)
 
     def apply_profile(self, profile: dict) -> None:
@@ -260,10 +262,19 @@ class VirtualCircuit:
                 customer_id = next(self.sequence)
                 self.in_line.add(customer_id)
                 entries += self.sensor(moment)
-                self.enter_station(moment, 0, customer_id)
+                # Customers walk from the door sensor to the end of the line before queueing.
+                walk = float(self.profile.get("walkSeconds", 0.0))
+                if walk > 0:
+                    self.schedule(moment + timedelta(seconds=walk), "walk", customer_id)
+                else:
+                    self.enter_station(moment, 0, customer_id)
                 following = self.next_arrival(moment)
                 if following is not None:
                     self.schedule(following, "arrival")
+            elif kind == "walk":
+                self.enter_station(moment, 0, customer_id)
+            elif kind == "exit":
+                self.exits.append(moment)
             elif kind == "shift":
                 self.restaff(moment)
             else:
@@ -276,6 +287,9 @@ class VirtualCircuit:
                 else:
                     self.in_line.discard(customer_id)
                     self.payments.append(moment)
+                    # Customers leave through the door after eating; exits are door counts only.
+                    eat_seconds = max(300.0, self.exit_random.gammavariate(16.0, 75.0))
+                    self.schedule(moment + timedelta(seconds=eat_seconds), "exit", customer_id)
         self.clock = max(self.clock or until, until)
         return entries
 
@@ -283,6 +297,11 @@ class VirtualCircuit:
         """Return and clear the payments recorded since the last call."""
         payments, self.payments = self.payments, []
         return payments
+
+    def take_exits(self) -> list[datetime]:
+        """Return and clear the door exits recorded since the last call."""
+        exits, self.exits = self.exits, []
+        return exits
 
     @property
     def people_in_line(self) -> int:

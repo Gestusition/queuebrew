@@ -113,7 +113,8 @@ class VirtualCircuitTest(unittest.TestCase):
         self.assertEqual(circuit.advance(saturday + timedelta(hours=8)), [])
 
     def test_sensor_noise_misses_and_double_counts_but_payments_do_not(self):
-        noisy = {**PROFILE, "sensorMissRate": 0.2, "sensorDoubleCountRate": 0.2}
+        # More misses than double counts, so the noisy count cannot match payments by chance.
+        noisy = {**PROFILE, "sensorMissRate": 0.2, "sensorDoubleCountRate": 0.05}
         quiet_circuit, quiet_entries = run_day(quiet_sensors(PROFILE), seed=11, plan=PLAN_S4)
         noisy_circuit, noisy_entries = run_day(noisy, seed=11, plan=PLAN_S4)
         payments = noisy_circuit.take_payments()
@@ -164,7 +165,11 @@ class SimulationBridgeTest(unittest.TestCase):
         batch = posted[0]
         self.assertEqual(set(batch), {"eventId", "entries"})
         self.assertGreater(len(batch["entries"]), 50)
-        self.assertTrue(all(item["arrivals"] == 1 for item in batch["entries"]))
+        self.assertTrue(
+            all(item["arrivals"] == 1 or (item["arrivals"] == 0 and item.get("departures") == 1) for item in batch["entries"])
+        )
+        self.assertGreater(sum(1 for item in batch["entries"] if item["arrivals"] == 1), 50)
+        self.assertGreater(sum(1 for item in batch["entries"] if item.get("departures") == 1), 0)
         times = [datetime.fromisoformat(item["recordedAt"]) for item in batch["entries"]]
         self.assertEqual(times, sorted(times))
         self.assertGreater(len(set(times)), 50, "each entry keeps its own time")

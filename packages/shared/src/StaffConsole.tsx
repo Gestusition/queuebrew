@@ -5,7 +5,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { apiFetch, POLL_INTERVAL_MS, postJson } from "./api";
 import { AppHeader } from "./AppHeader";
 import { AccountMenu } from "./auth";
-import { useAppConfig } from "./cafeteria";
+import { formatWait, useAppConfig } from "./cafeteria";
 import styles from "./staff.module.css";
 import { type Action, ActionList, StaffingLine, type TodayPlan } from "./today";
 
@@ -14,6 +14,7 @@ type Today = {
   peopleServed: number;
   lastPaymentAt: string | null;
   waitMinutes: number | null;
+  throughMinutes: number | null;
   waitAlertMinutes: number;
   longWait: boolean;
   plan: TodayPlan;
@@ -136,7 +137,7 @@ export function StaffConsole({ backHref, headerActions }: { backHref?: string; h
               <button type="button" className={styles.undo} disabled={busy || !today.undoAvailable} onClick={undo}><RotateCcw size={15} aria-hidden="true" /> Undo last payment</button>
             </section>
             <section className={styles.stats} aria-label="Today at the register">
-              <div><span>Estimated wait</span><strong>{today.waitMinutes === null ? "No estimate" : `${Math.round(today.waitMinutes)} min`}</strong></div>
+              <div><span>Estimated time to pay</span><strong>{today.throughMinutes === null ? "No estimate" : formatWait(today.throughMinutes)}</strong></div>
               <div><span>Served today</span><strong>{today.peopleServed}</strong></div>
               <div><span>Last payment</span><strong>{lastPayment}</strong></div>
             </section>

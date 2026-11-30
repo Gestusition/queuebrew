@@ -28,6 +28,8 @@ limit_staff_write = by_user(STAFF_WRITE, require_user)
 UNDO_WINDOW = timedelta(minutes=2)
 MAX_WAIT_MINUTES = 180.0
 IDLE_GAP = timedelta(minutes=3)
+# Entries this long before the day's first press are not matched to it.
+FIRST_PRESS_WINDOW = timedelta(minutes=15)
 MAX_SIMULATION_BATCH = 10000
 
 
@@ -131,7 +133,10 @@ def payments_today(user: dict = Depends(require_staff)):
         "payments": int(summary["payments"]),
         "peopleServed": int(summary["people"]),
         "lastPaymentAt": as_utc(summary["last_paid"]),
-        **{key: estimate[key] for key in ("waitMinutes", "waitAlertMinutes", "longWait", "plan", "actions")},
+        **{
+            key: estimate[key]
+            for key in ("waitMinutes", "throughMinutes", "waitAlertMinutes", "longWait", "plan", "actions")
+        },
         "undoAvailable": _undoable(latest),
         "maxPartySize": MAX_PARTY_SIZE,
         "mode": mode,
@@ -171,6 +176,7 @@ def matched_waits(
     Each payment consumes `party_size` entries. When the register has been idle for
     `IDLE_GAP_MINUTES`, anyone who entered before the previous payment and is still unmatched is
     skipped: they did not queue, or their press was missed, and would shift every later match.
+    The day's first press likewise skips anyone who entered more than `FIRST_PRESS_WINDOW` before it.
     """
     payments = db.execute(
         """SELECT paid_at, party_size FROM payments
@@ -210,6 +216,11 @@ def matched_waits(
         for paid_at, party_size in day_payments:
             if previous is not None and paid_at - previous >= IDLE_GAP:
                 while served < len(line) and line[served] <= previous:
+                    served += 1
+            elif previous is None:
+                # Presses may start late in the service: people who entered long before the first
+                # press paid unrecorded and would shift every later match.
+                while served < len(line) and paid_at - line[served] > FIRST_PRESS_WINDOW:
                     served += 1
             previous = paid_at
             for index in range(served, min(served + party_size, len(line))):

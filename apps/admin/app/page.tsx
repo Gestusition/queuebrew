@@ -4,7 +4,7 @@ import { apiFetch, POLL_INTERVAL_MS } from "@queuebrew/shared/api";
 import { AppHeader, type HeaderBadge } from "@queuebrew/shared/AppHeader";
 import { AccountMenu, AuthGate } from "@queuebrew/shared/auth";
 import { ActionList, counterSplit, dayName, PlanTable, StaffingLine } from "@queuebrew/shared/today";
-import { type CafeteriaProfile, hourLabel, profileHours, useAppConfig } from "@queuebrew/shared/cafeteria";
+import { type CafeteriaProfile, formatWait, hourLabel, profileHours, useAppConfig } from "@queuebrew/shared/cafeteria";
 import {
   Activity,
   Bell,
@@ -17,12 +17,13 @@ import {
   Radio,
   Settings,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { demoDashboard, demoModelCheck } from "./demo";
 import styles from "./page.module.css";
 import { SettingsView } from "./settings";
 import { ShiftPlanEditor } from "./ShiftPlanEditor";
 import { SimulationPanel, useSimulationStatus } from "./SimulationPanel";
+import { StaffNowEditor } from "./StaffNowEditor";
 import type { Dashboard, Estimate, HeatCell, ModelCheck } from "./types";
 
 type View = "dashboard" | "patterns" | "model" | "shifts" | "settings";
@@ -39,6 +40,7 @@ const EMPTY_ESTIMATE: Estimate = {
   entriesLast30: 0,
   paidToday: 0,
   waitMinutes: null,
+  throughMinutes: null,
   fluidWaitMinutes: null,
   waitAlertMinutes: 0,
   longWait: false,
@@ -61,6 +63,7 @@ const EMPTY_DASHBOARD: Dashboard = {
   lastEntryAt: null,
   dataSource: "",
   estimate: EMPTY_ESTIMATE,
+  exitsToday: 0,
   heatmap: [],
 };
 
@@ -84,7 +87,7 @@ function minutes(value: number | null | undefined, digits = 0): string | null {
   return value === null || value === undefined ? null : `${value.toFixed(digits)} min`;
 }
 
-function StatCard({ label, value, note, empty = "No data" }: { label: string; value: number | string | null; note: string; empty?: string }) {
+function StatCard({ label, value, note, empty = "No data", children }: { label: string; value: number | string | null; note: string; empty?: string; children?: ReactNode }) {
   return (
     <section className={styles.statCard}>
       <div className={styles.statLabel}>
@@ -97,6 +100,7 @@ function StatCard({ label, value, note, empty = "No data" }: { label: string; va
       <div className={styles.statValue}>
         {value === null ? <span className={styles.statEmpty}>{empty}</span> : <strong>{value}</strong>}
       </div>
+      {children}
     </section>
   );
 }
@@ -354,6 +358,7 @@ function AdminDashboard() {
   const [liveData, setLiveData] = useState<Dashboard | null>(null);
   const [liveCheck, setLiveCheck] = useState<ModelCheck | null>(null);
   const [demoEnabled, setDemoEnabled] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
   const demo = useMemo(() => profile ? { data: demoDashboard(profile), check: demoModelCheck() } : null, [profile]);
   const data = demoEnabled && demo ? demo.data : liveData ?? EMPTY_DASHBOARD;
   const check = demoEnabled && demo ? demo.check : liveCheck;
@@ -394,7 +399,7 @@ function AdminDashboard() {
     void refresh();
     const timer = window.setInterval(() => void refresh(), POLL_INTERVAL_MS);
     return () => { active = false; window.clearInterval(timer); };
-  }, []);
+  }, [refreshKey]);
 
   function changeDemo(next: boolean) {
     setDemoEnabled(next);
@@ -444,19 +449,24 @@ function AdminDashboard() {
                 <StaffingLine plan={estimate.plan} profile={profile} />
               </div>
             </section>
-            <div className={styles.statsGrid}>
-              <StatCard label="Estimated wait" value={estimate.waitMinutes === null ? null : `${Math.round(estimate.waitMinutes)} min`}
+            <div className={styles.statsGrid + " " + styles.statsGridFive}>
+              <StatCard label="Estimated time to pay" value={estimate.throughMinutes === null ? null : formatWait(estimate.throughMinutes)}
                 empty={estimate.status === "closed" ? "Closed" : "No estimate"}
-                note={`Estimated queueing time for someone entering now, service excluded${estimate.method === "calibrated" ? ", at today's line pace" : ""}`} />
+                note={`From the door to the register for someone entering now${estimate.waitMinutes === null ? "" : `, of which ${formatWait(estimate.waitMinutes)} queueing`}; the rest is the walk to the line and service${estimate.method === "calibrated" ? " at today's line pace" : ""}`} />
               <StatCard label="Entries today" value={data.hasData ? `${estimate.entriesToday}${estimate.plan.expectedToday ? ` of ${estimate.plan.expectedToday}` : ""}` : null}
                 note={`People counted entering through the door today${estimate.plan.expectedToday ? `, of ${estimate.plan.expectedToday} expected` : ""}`} />
+              <StatCard label="Exits today" value={data.exitsToday}
+                note="People counted leaving through the door today; exits are not used for the estimated wait" />
               <StatCard label="Staff needed" value={estimate.plan.needed ? `${estimate.plan.needed.serving} / ${estimate.plan.needed.payment}` : null}
                 empty="Not yet"
                 note={estimate.plan.needed
                   ? `For the next 30 minutes at ${stationOrder} (counter: ${counterSplit(estimate.plan.needed.serving, profile)}), from ${estimate.plan.needed.ratePerMinute} people a minute counted at the door in the last 15 minutes`
                   : "Measured during service, once the door counter has counted 10 people today"} />
               <StatCard label="Staff now" value={`${estimate.staff.serving} / ${estimate.staff.payment}`}
-                note={`People now at ${stationOrder} (counter: ${counterSplit(estimate.staff.serving, profile)}), from today's ${estimate.staffSource === "auto" ? "automatic" : estimate.staffSource === "manual" ? "saved" : "usual"} plan`} />
+                note={`People now at ${stationOrder} (counter: ${counterSplit(estimate.staff.serving, profile)}), from today's ${estimate.staffSource === "auto" ? "automatic" : estimate.staffSource === "manual" ? "saved" : "usual"} plan`}>
+                <StaffNowEditor staff={estimate.staff} profile={profile} now={data.now} disabled={demoEnabled}
+                  onSaved={() => setRefreshKey((key) => key + 1)} />
+              </StatCard>
             </div>
             <EstimateNotes estimate={estimate} />
             <section className={styles.analyticsSurface + " " + styles.todayPanel} aria-labelledby="today-heading">

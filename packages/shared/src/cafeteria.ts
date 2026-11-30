@@ -22,6 +22,7 @@ export type CafeteriaProfile = {
   dailyCustomers: Record<Weekday, number>;
   stations: Station[];
   waitAlertMinutes: number;
+  walkSeconds: number;
   autoStaffing: boolean;
   autoDailyCustomers: boolean;
   autoArrivalPattern: boolean;
@@ -70,4 +71,11 @@ export function useAppConfig(): [AppConfig | null, (next: AppConfig) => void] {
     return () => { active = false; };
   }, []);
   return [config, setConfig];
+}
+
+// Estimated wait for display: seconds under a minute, one decimal under ten minutes.
+export function formatWait(minutes: number): string {
+  if (minutes < 1) return `${Math.round(minutes * 60)} s`;
+  if (minutes < 10) return `${(Math.round(minutes * 10) / 10).toFixed(1)} min`;
+  return `${Math.round(minutes)} min`;
 }

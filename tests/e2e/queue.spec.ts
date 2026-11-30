@@ -111,7 +111,7 @@ test.describe.serial("live cafeteria journey", () => {
     try {
       expect((await (await admin.get("/api/auth/session")).json()).user.role, "ADMIN_EMAILS always sign in as admin").toBe("admin");
       const initial = await (await student.get("/api/dashboard")).json();
-      expect(initial).toMatchObject({ hasData: false, lastEntryAt: null, heatmap: [] });
+      expect(initial).toMatchObject({ hasData: false, lastEntryAt: null, exitsToday: 0, heatmap: [] });
       expect(initial.estimate, "no earlier day with payments: the plain model").toMatchObject({ method: "model", paceFactor: null, payRatio: null, paidToday: 0 });
       expect(initial.estimate).toMatchObject({
         entriesToday: 0, entriesLast15: 0, staffSource: "usual", waitAlertMinutes: 10, longWait: false,
@@ -124,7 +124,9 @@ test.describe.serial("live cafeteria journey", () => {
       expect((await student.get("/api/payments/today")).status()).toBe(403);
       expect((await student.post("/api/payments", { data: { partySize: 1 } })).status()).toBe(403);
       expect((await student.post("/api/payments/undo")).status()).toBe(403);
-      const { waitMinutes, plan: todayPlan, actions, ...today } = await (await admin.get("/api/payments/today")).json();
+      const { waitMinutes, throughMinutes, plan: todayPlan, actions, ...today } = await (await admin.get("/api/payments/today")).json();
+      // Door to register: closed (null) or the walk plus service with no queue.
+      expect([null, 1.1], "no entries yet: only the walk and service").toContain(throughMinutes);
       expect(todayPlan.now.serving, "the staff console shows today's staffing").toBeGreaterThanOrEqual(2);
       expect(Array.isArray(actions)).toBe(true);
       expect(today).toEqual({
@@ -144,6 +146,7 @@ test.describe.serial("live cafeteria journey", () => {
         historyDays: 30,
         days: 0,
         serviceMinutes: 0.8,
+        walkMinutes: 0.33,
         payRatio: null,
         overall: {
           count: 0, measuredMinutes: null, estimateMinutes: null, maeMinutes: null, biasMinutes: null,
@@ -267,8 +270,8 @@ test.describe.serial("live cafeteria journey", () => {
       const monthlyBreakdown = await page.getByRole("region", { name: "Door entries by service period over the last 30 days" }).innerText();
       expect(monthlyBreakdown).toContain("Peak");
       const monthlyChart = await page.getByRole("img", { name: "Door entries per day over the last 30 days" }).locator("path").getAttribute("d");
-      const estimatedWait = page.locator("section").filter({ has: page.getByText("Estimated wait", { exact: true }) }).locator("strong");
-      await expect(estimatedWait).toHaveText("6 min");
+      const estimatedWait = page.locator("section").filter({ has: page.getByText("Estimated time to pay", { exact: true }) }).locator("strong");
+      await expect(estimatedWait).toHaveText("7.5 min");
       await hideDevOverlay(page);
       await page.screenshot({ path: testInfo.outputPath("dashboard-demo-30.png"), fullPage: true });
       await page.getByRole("button", { name: "Dashboard date range" }).click();
@@ -277,7 +280,7 @@ test.describe.serial("live cafeteria journey", () => {
       const weeklyChart = await page.getByRole("img", { name: "Door entries per day over the last 7 days" }).locator("path").getAttribute("d");
       expect(weeklyBreakdown).not.toBe(monthlyBreakdown);
       expect(weeklyChart).not.toBe(monthlyChart);
-      await expect(estimatedWait).toHaveText("6 min");
+      await expect(estimatedWait).toHaveText("7.5 min");
       await page.screenshot({ path: testInfo.outputPath("dashboard-demo-7.png"), fullPage: true });
       await page.getByRole("button", { name: "Patterns" }).click();
       await expect(page.getByRole("heading", { name: "Entries by hour" })).toBeVisible();
@@ -325,15 +328,15 @@ test.describe.serial("live cafeteria journey", () => {
       await signIn(context, "counter@queuebrew.test", "staff");
       const page = await context.newPage();
       await page.goto(surfaces.staff);
-      const wait = page.locator("section div").filter({ has: page.getByText("Estimated wait", { exact: true }) }).locator("strong");
-      await expect(wait).toHaveText(/^(\d+ min|No estimate)$/);
+      const wait = page.locator("section div").filter({ has: page.getByText("Estimated time to pay", { exact: true }) }).locator("strong");
+      await expect(wait).toHaveText(/^(\d+ s|\d+(\.\d)? min|No estimate)$/);
       const departure = await request.post(`${apiURL}/api/observations`, {
         data: { arrivals: 0, departures: 1, eventId: crypto.randomUUID() },
         headers: SENSOR,
       });
       expect(departure.status(), "exits are stored as raw readings").toBe(201);
       const dashboard = await (await context.request.get(`${surfaces.staff}/api/dashboard`)).json();
-      expect(dashboard).toMatchObject({ hasData: true, dataSource: "sensor" });
+      expect(dashboard, "exits are counted for today on their own").toMatchObject({ hasData: true, dataSource: "sensor", exitsToday: 1 });
       expect(dashboard.estimate, "exits do not change the entry counts").toMatchObject({ entriesToday: 2, entriesLast15: 2 });
       expect(dashboard.heatmap.reduce((sum: number, cell: { entries: number }) => sum + cell.entries, 0)).toBe(2);
     } finally {
@@ -347,6 +350,8 @@ test.describe.serial("live cafeteria journey", () => {
       await page.goto(surfaces.admin);
       const entriesToday = page.locator("section").filter({ has: page.getByText("Entries today", { exact: true }) }).locator("strong");
       await expect(entriesToday, "today's entries, of the customers expected when any are").toHaveText(/^2( of \d+)?$/);
+      const exitsToday = page.locator("section").filter({ has: page.getByText("Exits today", { exact: true }) }).locator("strong");
+      await expect(exitsToday, "today's exits shown beside the entries").toHaveText("1");
       await expect(page.getByText("Waiting for live sensor readings.", { exact: false })).toHaveCount(0);
     } finally {
       await admin.close();
@@ -363,6 +368,7 @@ test.describe.serial("live cafeteria journey", () => {
       await expect(page.getByRole("heading", { name: "Cafeteria profile" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Simulation" })).toHaveCount(0);
       await page.getByRole("spinbutton", { name: /^Long wait alert/ }).fill("12");
+      await expect(page.getByRole("spinbutton", { name: /^Door to line walk/ })).toHaveValue("20");
       await page.getByLabel("Main dish name").fill("Main course");
       await expect(page.getByLabel("Soup seconds per customer")).toHaveValue("6.1");
       await expect(page.getByLabel("Side dish seconds per customer")).toHaveValue("8.72");
@@ -617,11 +623,12 @@ test.describe.serial("live cafeteria journey", () => {
       expect(today).toMatchObject({ payments: 3, peopleServed: 5, undoAvailable: true, mode: "simulation" });
       expect(typeof today.waitMinutes).toBe("number");
 
-      // Entries 8 minutes ago x3 and 7 minutes ago x2 are paid 4.5 and 2.5 minutes ago and now; service is excluded.
-      const service = 0.795;
+      // Entries 8 minutes ago x3 and 7 minutes ago x2 are paid 4.5 and 2.5 minutes ago and now; service and the
+      // 20-second door to line walk are excluded.
+      const service = 0.795 + 20 / 60;
       const measured = [8 - 4.5, 8 - 2.5, 8 - 2.5, 7, 7].map((wait) => Math.max(0, wait - service));
       const full = await check();
-      expect(full).toMatchObject({ mode: "simulation", days: 1, serviceMinutes: 0.8, modelError: null });
+      expect(full).toMatchObject({ mode: "simulation", days: 1, serviceMinutes: 0.8, walkMinutes: 0.33, modelError: null });
       expect(full.overall.count).toBe(5);
       expect(full.overall.measuredMinutes).toBeCloseTo(measured.reduce((sum, value) => sum + value, 0) / 5, 1);
       expect(full.halfHours.map((row: { start: string; count: number }) => [row.start, row.count])).toEqual([["11:30", 5]]);
@@ -656,6 +663,19 @@ test.describe.serial("live cafeteria journey", () => {
         await expect(page.locator("section").filter({ has: page.getByText("Staff needed", { exact: true }) }).locator("strong").first()).toHaveText(/^\d+ \/ \d+$/);
         await hideDevOverlay(page);
         await page.screenshot({ path: testInfo.outputPath("admin-long-wait.png"), fullPage: true });
+
+        // Admins can adjust current staffing directly from the Staff now card during service.
+        const staffNow = page.locator("section").filter({ has: page.getByText("Staff now", { exact: true }) });
+        await expect(staffNow.locator("strong")).toHaveText("3 / 1");
+        await staffNow.getByRole("button", { name: "Change staff now" }).click();
+        await staffNow.getByLabel("Serving counter").fill("4");
+        await staffNow.getByLabel("Register").fill("2");
+        await staffNow.getByRole("button", { name: /^Save from \d{2}:\d{2}$/ }).click();
+        await expect(staffNow.getByRole("status")).toContainText("Saved from");
+        await expect(staffNow.locator("strong")).toHaveText("4 / 2");
+        const updatedPlan = await (await admin.get(`/api/admin/shift-plan?date=${day}`)).json();
+        expect(updatedPlan.rows.some((row: { station: string; staff: number; end: string }) => row.station === "serving" && row.staff === 4 && row.end === "15:00")).toBe(true);
+        expect(updatedPlan.rows.some((row: { station: string; staff: number; end: string }) => row.station === "payment" && row.staff === 2 && row.end === "15:00")).toBe(true);
       } finally {
         await alertContext.close();
       }
@@ -723,7 +743,7 @@ test.describe.serial("live cafeteria journey", () => {
       expect(shifts.suggestion.slots[1].soup + shifts.suggestion.slots[1].main, "the counter's people are split between its two steps")
         .toBe(shifts.suggestion.slots[1].serving);
       expect(estimate.plan).toMatchObject({ measured: true, isToday: true });
-      expect(estimate.plan.needed.serving).toBeGreaterThanOrEqual(2);
+      expect(estimate.plan.needed.serving).toBeGreaterThanOrEqual(1);
       expect(estimate.plan.needed.ratePerMinute, "60 entries from 11:30 to 11:45, none since").toBeGreaterThanOrEqual(0);
 
       await control({ paused: false });

@@ -20,6 +20,7 @@ import datetime as dt
 import json
 from collections import defaultdict
 from statistics import median
+from threading import Lock
 
 import clock
 import datamode
@@ -38,6 +39,9 @@ LIVE_RATE_MINUTES = 15
 LIVE_HORIZON_MINUTES = 30
 LIVE_MIN_ENTRIES = 10
 LIVE_SAMPLES = 4
+# Dropping below the usual staff (e.g. 1/1) is only suggested when the line is genuinely quiet.
+QUIET_MAX_RATE_PER_MINUTE = 0.5
+QUIET_MAX_WAIT_MINUTES = 1.5
 # Random days planned against, and the share of their customers in each half-hour that must
 # stay under the long wait alert.
 PLANNING_DAYS = 8
@@ -236,16 +240,24 @@ def suggest(mode: str, profile: Profile, day: dt.date) -> dict:
 
 
 _suggestions: dict = {}
+_suggestion_lock = Lock()
 
 
 def cached_suggestion(mode: str, profile: Profile, day: dt.date) -> dict:
     """`suggest`, kept per date and profile; earlier days' entries do not change during a day."""
     key = (mode, day, profile.model_dump_json(), clock.now().astimezone(profile.zone).date())
-    if key not in _suggestions:
+    cached = _suggestions.get(key)
+    if cached is not None:
+        return cached
+    with _suggestion_lock:
+        cached = _suggestions.get(key)
+        if cached is not None:
+            return cached
+        result = suggest(mode, profile, day)
         if len(_suggestions) > 64:
             _suggestions.clear()
-        _suggestions[key] = suggest(mode, profile, day)
-    return _suggestions[key]
+        _suggestions[key] = result
+        return result
 
 
 def resolved_plan(mode: str, day: dt.date, generate: bool = True) -> tuple[list[dict], str]:
@@ -306,12 +318,15 @@ def needed_now(
         for _ in range(LIVE_SAMPLES)
     ]
     target = profile.waitAlertMinutes
+    allow_quiet = rate <= QUIET_MAX_RATE_PER_MINUTE
+    min_serving = 1 if allow_quiet else usual["serving"]
+    min_payment = 1 if allow_quiet else usual["payment"]
     result = None
     for staff in sorted(
         (
             {"serving": serving, "payment": payment}
-            for serving in range(usual["serving"], MAX_STAFF["serving"] + 1)
-            for payment in range(usual["payment"], MAX_STAFF["payment"] + 1)
+            for serving in range(min_serving, MAX_STAFF["serving"] + 1)
+            for payment in range(min_payment, MAX_STAFF["payment"] + 1)
         ),
         key=lambda staff: (staff["serving"] + staff["payment"], -staff["serving"]),
     ):
@@ -329,13 +344,15 @@ def needed_now(
             [wait_model.estimates_for_entries([*past, *future], sched, means)[len(past) :] for future in samples]
         )
         worst = float(np.quantile(waits, COVERED_SHARE))
+        below_usual = staff["serving"] < usual["serving"] or staff["payment"] < usual["payment"]
+        limit = min(target, QUIET_MAX_WAIT_MINUTES) if below_usual else target
         result = {
             **staff,
             "ratePerMinute": round(rate, 1),
             "p90WaitMinutes": round(worst, 1),
-            "meetsTarget": worst < target,
+            "meetsTarget": worst < limit,
         }
-        if worst < target:
+        if worst < limit:
             break
     if len(_needs) > 64:
         _needs.clear()

@@ -429,6 +429,9 @@ test.describe.serial("live cafeteria journey", () => {
       await expect(page.getByText("new-staff@queuebrew.test is now staff.")).toBeVisible();
       await expect(page.getByLabel("Role for new-staff@queuebrew.test")).toHaveValue("staff");
 
+      await page.getByRole("button", { name: "Dashboard", exact: true }).click();
+      await expect(page.getByText("The daily plan is built from measured days only.", { exact: false })).toBeVisible();
+
       // Without measured days there is no automatic plan or expected count; the usual staff apply.
       await page.getByRole("button", { name: "Shifts", exact: true }).click();
       const automatic = page.getByRole("switch", { name: "Plan the staff automatically" });
@@ -437,11 +440,9 @@ test.describe.serial("live cafeteria journey", () => {
       const unmeasured = await (await context.request.get(`${surfaces.admin}/api/admin/shift-plan`)).json();
       expect(unmeasured).toMatchObject({ source: "usual", autoStaffing: true, rows: [], suggestion: { measured: false, expectedCustomers: null, slots: [] } });
       expect((await (await context.request.get(`${surfaces.admin}/api/admin/shift-plan?date=2026-01-05`)).json()).suggestion.measured).toBe(false);
-      await page.getByRole("button", { name: "Dashboard", exact: true }).click();
-      await expect(page.getByText("The daily plan is built from measured days only.", { exact: false })).toBeVisible();
-      await page.getByRole("button", { name: "Shifts", exact: true }).click();
 
       // A plan saved by hand replaces it for the day, until the automatic plan is chosen again.
+      await expect(page.getByRole("button", { name: "Save shift plan" })).toBeEnabled();
       const removeButtons = page.getByRole("button", { name: /^Remove shift/ });
       while (await removeButtons.count()) await removeButtons.first().click();
       await page.getByRole("button", { name: "Add shift" }).click();

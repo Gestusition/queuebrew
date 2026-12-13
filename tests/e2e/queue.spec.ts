@@ -11,6 +11,8 @@ const coveredRoutes = [
   "GET /api/config",
   "POST /api/admin/config",
   "GET /api/admin/model",
+  "GET /api/admin/model/stopwatch",
+  "POST /api/admin/model/stopwatch",
   "GET /api/admin/shift-plan",
   "POST /api/admin/shift-plan",
   "POST /api/admin/shift-plan/auto",
@@ -807,6 +809,56 @@ test.describe.serial("live cafeteria journey", () => {
       await audit(page, "admin-model-desktop");
     } finally {
       await desktop.close();
+    }
+  });
+
+  test("admins record stopwatch pairs separately from the register check and simulation", async ({ browser, request }, testInfo) => {
+    const path = "/api/admin/model/stopwatch";
+    const day = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+    const sample = { entryAt: `${day}T14:59:00+03:00`, paymentAt: `${day}T15:04:00+03:00` };
+    expect((await request.get(`${apiURL}${path}`)).status()).toBe(401);
+    expect((await request.post(`${apiURL}${path}`, { data: sample })).status()).toBe(401);
+    const staff = await apiAs("stopwatch-staff@queuebrew.test", "staff");
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      expect((await staff.get(path)).status()).toBe(403);
+      expect((await staff.post(path, { data: sample })).status()).toBe(403);
+      await signIn(context, ADMIN, "admin");
+      const page = await context.newPage();
+      const api = (route: string) => `${surfaces.admin}${route}`;
+      expect((await context.request.post(api(path), { data: { ...sample, paymentAt: `${day}T14:50:00+03:00` } })).status()).toBe(400);
+      await page.goto(surfaces.admin);
+      await page.getByRole("button", { name: "Model", exact: true }).click();
+      const section = page.getByRole("region", { name: "Stopwatch validation" });
+      await expect(page.getByRole("heading", { name: "Register check", exact: true })).toBeVisible();
+      await section.getByLabel("Door entry timestamp").fill(sample.entryAt);
+      await section.getByLabel("Payment completion timestamp").fill(sample.paymentAt);
+      const save = section.getByRole("button", { name: "Save stopwatch pair" });
+      await save.click();
+      await expect(section.getByRole("status")).toHaveText("Stopwatch pair saved.");
+      await expect(section.getByRole("row", { name: /14:30 1 0 5\.00/ })).toBeVisible();
+      const report = await (await context.request.get(api(`${path}?date=${day}`))).json();
+      expect(report.halfHours).toMatchObject([{ start: "14:30", pairCount: 1, elapsedMinutes: 5, predictedQueueMinutes: null }]);
+      await hideDevOverlay(page);
+      for (const width of [320, 390, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect((await save.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+        const results = await new AxeBuilder({ page }).include('[aria-labelledby="stopwatch-heading"]')
+          .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+        expect(results.violations).toEqual([]);
+        if (width !== 320) await section.screenshot({ path: testInfo.outputPath(`stopwatch-${width}.png`) });
+      }
+      const simulation = api("/api/simulation");
+      expect((await context.request.post(simulation, { data: { enabled: true } })).ok()).toBe(true);
+      try {
+        expect(await (await context.request.get(api(`${path}?date=${day}`))).json()).toMatchObject({ mode: "simulation", halfHours: [] });
+        expect((await context.request.post(api(path), { data: sample })).status()).toBe(409);
+      } finally {
+        expect((await context.request.post(simulation, { data: { enabled: false } })).ok()).toBe(true);
+      }
+    } finally {
+      await Promise.all([staff.dispose(), context.close()]);
     }
   });
 

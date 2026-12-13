@@ -145,8 +145,8 @@ class SimulationBridgeTest(unittest.TestCase):
         paid = []
         responses = iter([
             {"profile": quiet_sensors(PROFILE)},
-            {"clock": MONDAY_OPEN.isoformat(), "epoch": 0, "speed": 60, "localClock": "2026-11-16T11:00", "shiftPlan": []},
-            {"clock": clock.isoformat(), "epoch": 0, "speed": 60, "localClock": "2026-11-16T12:00", "shiftPlan": PLAN_S4},
+            {"clock": MONDAY_OPEN.isoformat(), "epoch": 7, "speed": 60, "localClock": "2026-11-16T11:00", "shiftPlan": []},
+            {"clock": clock.isoformat(), "epoch": 7, "speed": 60, "localClock": "2026-11-16T12:00", "shiftPlan": PLAN_S4},
         ])
 
         def fake_fetch(_path):
@@ -154,7 +154,7 @@ class SimulationBridgeTest(unittest.TestCase):
                 return next(responses)
             except StopIteration:
                 stop.set()
-                return {"clock": clock.isoformat(), "epoch": 0, "speed": 60, "localClock": "", "shiftPlan": PLAN_S4}
+                return {"clock": clock.isoformat(), "epoch": 7, "speed": 60, "localClock": "", "shiftPlan": PLAN_S4}
 
         with patch.object(bridge, "fetch_json", side_effect=fake_fetch), \
                 patch.object(bridge, "post_entries", side_effect=posted.append), \
@@ -163,7 +163,8 @@ class SimulationBridgeTest(unittest.TestCase):
             bridge.run_simulation(stop, poll_seconds=0)
         self.assertEqual(len(posted), 1)
         batch = posted[0]
-        self.assertEqual(set(batch), {"eventId", "entries"})
+        self.assertEqual(set(batch), {"eventId", "entries", "simulationEpoch"})
+        self.assertEqual(batch["simulationEpoch"], 7)
         self.assertGreater(len(batch["entries"]), 50)
         self.assertTrue(
             all(item["arrivals"] == 1 or (item["arrivals"] == 0 and item.get("departures") == 1) for item in batch["entries"])

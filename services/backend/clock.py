@@ -9,9 +9,10 @@ def real_now() -> datetime:
     return datetime.now(UTC)
 
 
-def now() -> datetime:
-    """Simulated time while simulation mode is on, otherwise wall time."""
-    if datamode.is_simulation():
+def now(*, mode: datamode.Mode | None = None) -> datetime:
+    """Read the clock for the caller's data mode, using the active mode by default."""
+    active_mode = datamode.current_mode() if mode is None else mode
+    if active_mode == "simulation":
         import simulation  # imported lazily to avoid an import cycle
 
         return simulation.now()

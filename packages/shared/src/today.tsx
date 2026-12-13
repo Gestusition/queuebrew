@@ -16,10 +16,12 @@ export type PlanSlot = {
   suggestedWaitMinutes: number;
   current: boolean;
 };
+export type StaffingSource = "manual" | "auto" | "usual" | "actual";
+
 export type TodayPlan = {
   date: string;
   isToday: boolean;
-  source: "manual" | "auto" | "usual";
+  source: StaffingSource;
   needed: (Staffing & { ratePerMinute: number; p90WaitMinutes: number; meetsTarget: boolean }) | null;
   measured: boolean;
   customersFrom: number;
@@ -39,7 +41,7 @@ export type Action =
   | { kind: "quiet"; entries: number; expected: number }
   | { kind: "slower"; percent: number }
   | (PlanSlot & { kind: "understaffed"; date: string; isToday: boolean })
-  | { kind: "nextDay"; date: string; expectedCustomers: number; source: "manual" | "auto" | "usual"; rows: { station: StationId; start: string; end: string; staff: number }[] };
+  | { kind: "nextDay"; date: string; expectedCustomers: number; source: StaffingSource; rows: { station: StationId; start: string; end: string; staff: number }[] };
 
 function names(profile: CafeteriaProfile | null) {
   const name = (id: StationId, fallback: string) => profile?.stations.find((station) => station.id === id)?.name ?? fallback;

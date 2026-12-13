@@ -1,5 +1,5 @@
 import type { StationId } from "@queuebrew/shared/cafeteria";
-import type { Action, TodayPlan } from "@queuebrew/shared/today";
+import type { Action, StaffingSource, TodayPlan } from "@queuebrew/shared/today";
 
 export type HeatCell = { day: string; hour: number; entries: number };
 export type Estimate = {
@@ -19,7 +19,7 @@ export type Estimate = {
   payRatio: number | null;
   paceNote: string | null;
   staff: Record<StationId, number>;
-  staffSource: "manual" | "auto" | "usual";
+  staffSource: StaffingSource;
   outOfRange: string[];
   plan: TodayPlan;
   actions: Action[];
@@ -71,11 +71,18 @@ export type ShiftPlan = {
   date: string;
   today: string;
   mode: "live" | "simulation";
-  source: "manual" | "auto" | "usual";
+  source: Exclude<StaffingSource, "actual">;
+  effectiveSource: StaffingSource;
   saved: boolean;
   rows: ShiftRow[];
   updatedAt: string | null;
   updatedBy: string | null;
+  actual: {
+    rows: ShiftRow[];
+    updatedAt: string;
+    confirmedAt: string | null;
+    confirmedBy: string | null;
+  } | null;
   previous: { date: string; rows: ShiftRow[] } | null;
   maxStaff: number;
   autoStaffing: boolean;

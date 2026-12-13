@@ -22,6 +22,7 @@ from collections import defaultdict
 from statistics import median
 from threading import Lock
 
+import actual_staffing
 import clock
 import datamode
 import numpy as np
@@ -260,8 +261,8 @@ def cached_suggestion(mode: str, profile: Profile, day: dt.date) -> dict:
         return result
 
 
-def resolved_plan(mode: str, day: dt.date, generate: bool = True) -> tuple[list[dict], str]:
-    """The plan in force on `day` and where it came from: 'manual', 'auto', or 'usual'.
+def planned_schedule(mode: str, day: dt.date, generate: bool = True) -> tuple[list[dict], str]:
+    """The planned schedule for `day` and its source: 'manual', 'auto', or 'usual'.
 
     With automatic staffing on and `generate`, a day without a stored plan gets the automatic
     plan, which is stored so the day keeps it. Past days are never planned after the fact.
@@ -279,6 +280,16 @@ def resolved_plan(mode: str, day: dt.date, generate: bool = True) -> tuple[list[
         return [], "usual"
     store_plan(mode, day, suggestion["rows"], "auto", None)
     return suggestion["rows"], "auto"
+
+
+def resolved_plan(mode: str, day: dt.date, generate: bool = True) -> tuple[list[dict], str]:
+    """Use actual counts in recorded intervals, then the manual, automatic, or usual staffing."""
+    planned, source = planned_schedule(mode, day, generate)
+    with connection() as db:
+        changes = actual_staffing.stored_changes(db, mode, day)
+    if not changes:
+        return planned, source
+    return actual_staffing.overlay(planned, actual_staffing.intervals(changes)), "actual"
 
 
 _needs: dict = {}

@@ -27,6 +27,12 @@ import { StaffNowEditor } from "./StaffNowEditor";
 import type { Dashboard, Estimate, HeatCell, ModelCheck } from "./types";
 
 type View = "dashboard" | "patterns" | "model" | "shifts" | "settings";
+const STAFFING_LABEL: Record<Estimate["staffSource"], string> = {
+  actual: "recorded actual staffing where available",
+  manual: "the plan saved by hand",
+  auto: "the automatic plan",
+  usual: "the cafeteria's usual staffing",
+};
 type RangeDays = 7 | 30;
 
 const PERIOD_COLORS = ["#3378f6", "#7f9cd8", "#a8b3ca", "#9e86e8", "#4fb3a9", "#e0a458", "#c97b9a", "#6b7a99"];
@@ -439,7 +445,7 @@ function AdminDashboard() {
 
         {view === "dashboard" && simulation && !demoEnabled && <SimulationPanel compact />}
 
-        {view === "dashboard" && profile && (
+        {view === "dashboard" && config && profile && (
           <>
             <section className={styles.analyticsSurface + " " + styles.nowPanel} aria-labelledby="now-heading">
               <div className={styles.surfaceHeading}><h2 id="now-heading">Right now</h2><span>{data.now ? new Date(data.now).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: profile.timezone }) : ""}</span></div>
@@ -463,8 +469,9 @@ function AdminDashboard() {
                   ? `For the next 30 minutes at ${stationOrder} (counter: ${counterSplit(estimate.plan.needed.serving, profile)}), from ${estimate.plan.needed.ratePerMinute} people a minute counted at the door in the last 15 minutes`
                   : "Measured during service, once the door counter has counted 10 people today"} />
               <StatCard label="Staff now" value={`${estimate.staff.serving} / ${estimate.staff.payment}`}
-                note={`People now at ${stationOrder} (counter: ${counterSplit(estimate.staff.serving, profile)}), from today's ${estimate.staffSource === "auto" ? "automatic" : estimate.staffSource === "manual" ? "saved" : "usual"} plan`}>
-                <StaffNowEditor staff={estimate.staff} profile={profile} now={data.now} disabled={demoEnabled}
+                note={`People now at ${stationOrder} (counter: ${counterSplit(estimate.staff.serving, profile)}), using ${STAFFING_LABEL[estimate.staffSource]}`}>
+                <StaffNowEditor key={config.mode} staff={estimate.staff} profile={profile} mode={config.mode} now={data.now}
+                  disabled={demoEnabled || connection !== "live" || !data.now}
                   onSaved={() => setRefreshKey((key) => key + 1)} />
               </StatCard>
             </div>
@@ -473,7 +480,7 @@ function AdminDashboard() {
               <div className={styles.surfaceHeading}>
                 <h2 id="today-heading">{!estimate.plan.measured ? "Daily plan" : estimate.plan.isToday ? "Staff needed today" : `Staff needed on ${dayName(estimate.plan.date)}`}</h2>
                 <span>{estimate.plan.measured
-                  ? `About ${estimate.plan.expectedCustomers} customers, from ${estimate.plan.customersFrom} measured day${estimate.plan.customersFrom === 1 ? "" : "s"}; plan in force: ${estimate.plan.source === "auto" ? "automatic" : estimate.plan.source === "manual" ? "saved by hand" : "usual staff"}`
+                  ? `About ${estimate.plan.expectedCustomers} customers from ${estimate.plan.customersFrom} measured day${estimate.plan.customersFrom === 1 ? "" : "s"}. Using ${STAFFING_LABEL[estimate.plan.source]}.`
                   : "Waiting for measurements"}</span>
               </div>
               <div className={styles.analyticsInset + " " + styles.planInset}>
@@ -507,7 +514,7 @@ function AdminDashboard() {
 
         {view === "model" && profile && <ModelView data={data} check={check} />}
 
-        {view === "shifts" && config && <ShiftPlanEditor config={config} onConfigChange={setConfig} />}
+        {view === "shifts" && config && <ShiftPlanEditor key={config.mode} config={config} onConfigChange={setConfig} />}
 
         {view === "settings" && config && (
           <SettingsView config={config} onConfigChange={setConfig} demoEnabled={demoEnabled} onDemoChange={changeDemo} />

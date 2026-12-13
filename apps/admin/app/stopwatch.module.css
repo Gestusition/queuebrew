@@ -1,0 +1,14 @@
+.content { display: grid; gap: 14px; min-width: 0; overflow-wrap: anywhere; color: #344256; }
+.content p { margin: 0; line-height: 1.5; }
+.fields { display: grid; gap: 10px; max-width: 580px; }
+.fields label, .date { display: grid; gap: 4px; min-width: 0; font-weight: 600; }
+.content input, .content button { min-height: 44px; min-width: 44px; box-sizing: border-box; border-radius: 8px; font: inherit; }
+.content input { width: 100%; padding: 7px 10px; border: 1px solid #7988a0; background: #fff; color: #253047; }
+.content button { justify-self: start; padding: 8px 12px; border: 1px solid #244bc7; background: #244bc7; color: #fff; font-weight: 650; }
+.content button:disabled { opacity: .55; }
+.content :is(input, button, [tabindex]):focus-visible { outline: 3px solid #193da9; outline-offset: 2px; }
+.date { max-width: 220px; }
+.scroll { max-width: 100%; overflow-x: auto; }
+.table { width: 100%; min-width: 670px; border-collapse: collapse; font-size: 13px; }
+.table :is(th, td) { text-align: left; padding: 9px 7px; border-bottom: 1px solid #d7dfea; }
+.error { color: #7d2533; }

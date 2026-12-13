@@ -315,11 +315,13 @@
 .statsGridFive { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .staffEdit { display: grid; gap: 8px; padding: 0 12px 12px; }
 .staffEdit .linkButton { margin: 4px 0 0; justify-self: start; }
+.staffEdit :is(button, input) { min-width: 44px; min-height: 44px; }
+.staffEdit :is(button, input):focus-visible { outline: 3px solid #1e429f; outline-offset: 2px; }
 .staffEdit .linkButton:disabled { color: #6b7a99; cursor: default; text-decoration: none; }
 .staffEdit label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: #465a78; }
-.staffEdit input { width: 64px; min-height: 32px; padding: 4px 8px; border: 1px solid #d5dbe6; border-radius: 10px; font: inherit; color: #1f2a3d; background: #fff; }
+.staffEdit input { width: 64px; padding: 4px 8px; border: 1px solid #d5dbe6; border-radius: 10px; font: inherit; color: #1f2a3d; background: #fff; }
 .staffEditActions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.staffEditActions button[type="submit"] { min-height: 32px; padding: 0 12px; border: 0; border-radius: 10px; background: #3563e9; color: #fff; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.staffEditActions button[type="submit"] { padding: 0 12px; border: 0; border-radius: 10px; background: #3563e9; color: #fff; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .staffEditActions button[type="submit"]:disabled { opacity: 0.6; cursor: default; }
 .staffEditStatus { margin: 0; font-size: 12px; color: #2f6b4f; }
 .staffEditStatus[data-tone="error"] { color: #b3261e; }

@@ -109,6 +109,9 @@ jobs:
       - name: Import validation
         run: python -c "import app; print('All imports OK')"
 
+      - name: Backend unit tests
+        run: python -m unittest discover -p "test_*.py" -v
+
       - name: Serial bridge, virtual circuit, and development reload
         working-directory: .
         run: python -m unittest discover -s hardware/bridge -p "test_*.py" -v

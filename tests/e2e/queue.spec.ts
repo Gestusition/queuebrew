@@ -13,6 +13,8 @@ const coveredRoutes = [
   "GET /api/admin/model",
   "GET /api/admin/shift-plan",
   "POST /api/admin/shift-plan",
+  "POST /api/admin/shift-plan/actual-now",
+  "POST /api/admin/shift-plan/actual/confirm",
   "POST /api/admin/shift-plan/auto",
   "GET /api/admin/users",
   "POST /api/admin/users",
@@ -65,6 +67,9 @@ function hideDevOverlay(page: Page) {
   return page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
 }
 
+const ACTUAL_NOW = "/api/admin/shift-plan/actual-now";
+const CONFIRM_ACTUAL = "/api/admin/shift-plan/actual/confirm";
+
 test.describe.serial("live cafeteria journey", () => {
   test("every API route has an initial-state and access contract", async ({ request }) => {
     const schemaResponse = await request.get(`${apiURL}/openapi.json`);
@@ -91,6 +96,8 @@ test.describe.serial("live cafeteria journey", () => {
     expect((await request.post(`${apiURL}/api/observations`, { data: { arrivals: 1 } })).status()).toBe(401);
     expect((await request.post(`${apiURL}/api/payments`, { data: { partySize: 1 } })).status()).toBe(401);
     expect((await request.post(`${apiURL}/api/payments/undo`)).status()).toBe(401);
+    expect((await request.post(`${apiURL}${ACTUAL_NOW}`, { data: { serving: 3, payment: 2 } })).status()).toBe(401);
+    expect((await request.post(`${apiURL}${CONFIRM_ACTUAL}`, { data: { date: "2026-01-05" } })).status()).toBe(401);
     const simulatedPayments = { eventId: crypto.randomUUID(), payments: [{ paidAt: new Date().toISOString(), partySize: 1 }] };
     expect((await request.post(`${apiURL}/api/simulation/payments`, { data: simulatedPayments })).status(), "the circuit needs the sensor token").toBe(401);
     expect((await request.post(`${apiURL}/api/simulation/payments`, { data: simulatedPayments, headers: SENSOR })).status(), "only while simulation mode is on").toBe(409);
@@ -121,6 +128,8 @@ test.describe.serial("live cafeteria journey", () => {
       expect(initial.estimate.plan, "plans come from measurements only").toMatchObject({ measured: false, needed: null, expectedToday: null, slots: [] });
       expect((await student.get("/api/admin/model")).status()).toBe(403);
       expect((await student.get("/api/admin/shift-plan")).status()).toBe(403);
+      expect((await student.post(ACTUAL_NOW, { data: { serving: 3, payment: 2 } })).status()).toBe(403);
+      expect((await student.post(CONFIRM_ACTUAL, { data: { date: "2026-01-05" } })).status()).toBe(403);
       expect((await student.get("/api/payments/today")).status()).toBe(403);
       expect((await student.post("/api/payments", { data: { partySize: 1 } })).status()).toBe(403);
       expect((await student.post("/api/payments/undo")).status()).toBe(403);
@@ -160,7 +169,13 @@ test.describe.serial("live cafeteria journey", () => {
       // Shift plans: the usual staff until a plan is saved for the date.
       expect(await (await admin.get("/api/admin/shift-plan?date=2026-01-05")).json()).toMatchObject({
         date: "2026-01-05", mode: "live", source: "usual", saved: false, rows: [], previous: null, maxStaff: 6, autoStaffing: true,
+        actual: null, effectiveSource: "usual",
       });
+      expect((await admin.post(CONFIRM_ACTUAL, { data: { date: "2026-01-05" } })).status()).toBe(404);
+      expect((await admin.post(ACTUAL_NOW, { data: { serving: 3, payment: 2, expectedMode: "simulation" } })).status()).toBe(409);
+      for (const [serving, payment] of [[0, 2], [3, 7], [true, 2], [3, 1.5]]) {
+        expect((await admin.post(ACTUAL_NOW, { data: { serving, payment } })).status()).toBe(400);
+      }
       const overlap = await admin.post("/api/admin/shift-plan", { data: { date: "2026-01-05", rows: [
         { station: "serving", start: "12:00", end: "13:00", staff: 2 },
         { station: "serving", start: "12:30", end: "13:30", staff: 3 },
@@ -552,6 +567,7 @@ test.describe.serial("live cafeteria journey", () => {
   });
 
   test("payments matched first in, first out to door entries check the wait estimate, and long waits alert staff", async ({ browser, request }, testInfo) => {
+    test.setTimeout(100_000);
     const admin = await apiAs(ADMIN, "admin");
     try {
       const control = async (data: object) => {
@@ -668,14 +684,90 @@ test.describe.serial("live cafeteria journey", () => {
         const staffNow = page.locator("section").filter({ has: page.getByText("Staff now", { exact: true }) });
         await expect(staffNow.locator("strong")).toHaveText("3 / 1");
         await staffNow.getByRole("button", { name: "Change staff now" }).click();
+        await expect(staffNow.getByLabel("Serving counter")).toBeFocused();
         await staffNow.getByLabel("Serving counter").fill("4");
         await staffNow.getByLabel("Register").fill("2");
         await staffNow.getByRole("button", { name: /^Save from \d{2}:\d{2}$/ }).click();
         await expect(staffNow.getByRole("status")).toContainText("Saved from");
         await expect(staffNow.locator("strong")).toHaveText("4 / 2");
         const updatedPlan = await (await admin.get(`/api/admin/shift-plan?date=${day}`)).json();
-        expect(updatedPlan.rows.some((row: { station: string; staff: number; end: string }) => row.station === "serving" && row.staff === 4 && row.end === "15:00")).toBe(true);
-        expect(updatedPlan.rows.some((row: { station: string; staff: number; end: string }) => row.station === "payment" && row.staff === 2 && row.end === "15:00")).toBe(true);
+        const effectiveFrom = (status.localClock as string).slice(11, 16);
+        expect(updatedPlan).toMatchObject({
+          source: "manual", saved: true, rows: plan, effectiveSource: "actual",
+          actual: { confirmedAt: null, confirmedBy: null, rows: [
+            { station: "serving", start: effectiveFrom, end: "15:00", staff: 4 },
+            { station: "payment", start: effectiveFrom, end: "15:00", staff: 2 },
+          ] },
+        });
+        expect((await admin.post(CONFIRM_ACTUAL, { data: { date: day, expectedMode: "simulation" } })).status()).toBe(409);
+        const circuit = await (await request.get(`${apiURL}/api/simulation/clock`, { headers: SENSOR })).json();
+        expect(circuit.shiftPlan).toEqual(expect.arrayContaining([
+          expect.objectContaining({ station: "serving", start: "11:30", end: effectiveFrom, staff: 3 }),
+          ...updatedPlan.actual.rows,
+        ]));
+        expect((await (await admin.get("/api/dashboard")).json()).estimate).toMatchObject({
+          staffSource: "actual", staff: { serving: 4, payment: 2 }, plan: { now: { serving: 4, payment: 2 } },
+        });
+        const staffPage = await alertContext.newPage();
+        await staffPage.goto(surfaces.staff);
+        const nowRow = staffPage.getByRole("region", { name: "Staff per job" }).getByRole("row", { name: /^Now / });
+        await expect(nowRow.getByRole("cell")).toHaveText(["Now", "2", "2", "2"]);
+        expect((await check()).overall.count, "staffing changes preserve measured payments").toBe(3);
+        await staffPage.close();
+
+        await control({ paused: false });
+        await expect.poll(async () => new Date((await (await admin.get("/api/simulation")).json()).clock).getTime())
+          .toBeGreaterThan(now.getTime() + 2 * 60_000);
+        const later = await control({ paused: true });
+        const correctedFrom = (later.localClock as string).slice(11, 16);
+        const corrected = await admin.post(ACTUAL_NOW, { data: { serving: 5, payment: 2, expectedMode: "simulation" } });
+        expect(corrected.status()).toBe(200);
+        expect(await corrected.json()).toMatchObject({
+          effectiveFrom: correctedFrom, rows: plan, effectiveSource: "actual",
+          actual: { rows: expect.arrayContaining([
+            { station: "serving", start: effectiveFrom, end: correctedFrom, staff: 4 },
+            { station: "serving", start: correctedFrom, end: "15:00", staff: 5 },
+          ]) },
+        });
+
+        await control({ action: "next-day", paused: true });
+        await page.getByRole("button", { name: "Shifts", exact: true }).click();
+        const serviceDate = page.getByLabel("Service date");
+        await expect(serviceDate).not.toHaveValue(day);
+        await expect(page.getByRole("button", { name: "Save shift plan" })).toBeEnabled();
+        await serviceDate.fill(day);
+        const actual = page.getByRole("region", { name: "Actual staffing" });
+        const plannedEditor = page.getByRole("region", { name: "Shift plan", exact: true });
+        const confirm = actual.getByRole("button", { name: "Confirm actual plan" });
+        await expect(confirm).toBeEnabled();
+        await expect(plannedEditor.getByLabel("Staff", { exact: true })).toHaveValue("3");
+        await expect(actual.getByText("Recorded staffing is awaiting confirmation.")).toBeVisible();
+        await expect(actual.getByRole("row", { name: `Serving counter ${effectiveFrom} ${correctedFrom} 4` })).toBeVisible();
+        await expect(actual.getByRole("row", { name: `Serving counter ${correctedFrom} 15:00 5` })).toBeVisible();
+        const confirmTarget = (await confirm.boundingBox())!;
+        expect(confirmTarget.width).toBeGreaterThanOrEqual(44);
+        expect(confirmTarget.height).toBeGreaterThanOrEqual(44);
+        const axeTags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+        expect((await new AxeBuilder({ page }).withTags(axeTags).analyze()).violations, "actual staffing confirmation").toEqual([]);
+        await page.screenshot({ path: testInfo.outputPath("actual-staffing-unconfirmed.png"), fullPage: true });
+        await confirm.focus();
+        await expect(confirm).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(actual.getByRole("status")).toHaveText("Actual plan confirmed.");
+        await expect(actual.getByText("Confirmed actual staffing", { exact: false })).toBeVisible();
+        expect(await (await admin.get(`/api/admin/shift-plan?date=${day}`)).json()).toMatchObject({
+          source: "manual", rows: plan, effectiveSource: "actual",
+          actual: { confirmedAt: expect.any(String), confirmedBy: ADMIN },
+        });
+
+        for (const width of [320, 390, 1440]) {
+          await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+          const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+          expect(overflow, `actual staffing at ${width}px`).toBeLessThanOrEqual(1);
+          const violations = (await new AxeBuilder({ page }).withTags(axeTags).analyze()).violations;
+          expect(violations, `actual staffing accessibility at ${width}px`).toEqual([]);
+          await page.screenshot({ path: testInfo.outputPath(`actual-staffing-${width}.png`), fullPage: true });
+        }
       } finally {
         await alertContext.close();
       }
@@ -684,7 +776,9 @@ test.describe.serial("live cafeteria journey", () => {
       await control({ enabled: false });
       expect((await (await admin.get("/api/payments/today")).json()).mode, "simulated payments stay in simulation").toBe("live");
       expect((await check()).mode, "the check follows the active mode").toBe("live");
-      expect((await (await admin.get(`/api/admin/shift-plan?date=${day}`)).json()).saved, "the simulation plan is not a live plan").toBe(false);
+      expect(await (await admin.get(`/api/admin/shift-plan?date=${day}`)).json(), "neither simulation plan is live").toMatchObject({
+        mode: "live", saved: false, actual: null,
+      });
     } finally {
       await admin.dispose();
     }
@@ -749,6 +843,70 @@ test.describe.serial("live cafeteria journey", () => {
       await control({ paused: false });
       await control({ enabled: false });
     } finally {
+      await admin.dispose();
+    }
+  });
+
+  test("the register check recomputes estimates from actual staffing for the same measured cohort", async ({ request }) => {
+    const admin = await apiAs("actual-staffing-replay@queuebrew.test", "admin");
+    const control = async (data: object) => {
+      const response = await admin.post("/api/simulation", { data });
+      expect(response.status()).toBe(200);
+      return response.json();
+    };
+    const check = async () => (await (await admin.get("/api/admin/model")).json()).overall;
+    try {
+      const opening = await control({ enabled: true, action: "next-day", paused: true, speed: 300 });
+      const local = opening.localClock as string;
+      const day = local.slice(0, 10);
+      const at = (time: string) => new Date(`${day}T${time}${local.slice(-6)}`).getTime();
+      const planUrl = `/api/admin/shift-plan?date=${day}`;
+      const plan = ["serving", "payment"].map((station) => ({ station, start: "11:30", end: "15:00", staff: 1 }));
+      expect((await admin.post("/api/admin/shift-plan", { data: { date: day, rows: plan } })).status()).toBe(200);
+      const advance = async () => {
+        await control({ paused: false });
+        await expect.poll(async () => new Date((await (await admin.get("/api/simulation")).json()).clock).getTime())
+          .toBeGreaterThan(at("11:40:00"));
+        await control({ paused: true });
+      };
+      await advance();
+      const entries = Array.from({ length: 60 }, (_, index) => ({
+        recordedAt: new Date(at("11:31:00") + index * 1_000).toISOString(),
+      }));
+      const payments = Array.from({ length: 6 }, (_, index) => ({
+        paidAt: new Date(at("11:34:00") + index * 16_000).toISOString(), partySize: 10,
+      }));
+      expect((await request.post(`${apiURL}/api/simulation/observations`, {
+        data: { eventId: crypto.randomUUID(), entries }, headers: SENSOR,
+      })).status()).toBe(201);
+      expect((await request.post(`${apiURL}/api/simulation/payments`, {
+        data: { eventId: crypto.randomUUID(), payments }, headers: SENSOR,
+      })).status()).toBe(201);
+      const planned = await check();
+      expect(planned.count).toBeGreaterThanOrEqual(60);
+      expect(await (await admin.get(planUrl)).json()).toMatchObject({ actual: null, effectiveSource: "manual" });
+
+      // Restarting the virtual clock lets us replay the same stored history under the observed staffing.
+      await control({ action: "restart-day", paused: true });
+      const recorded = await admin.post(ACTUAL_NOW, { data: { serving: 4, payment: 2, expectedMode: "simulation" } });
+      expect(recorded.status()).toBe(200);
+      expect(await recorded.json()).toMatchObject({ effectiveFrom: "11:30", rows: plan, effectiveSource: "actual" });
+      await advance();
+      const actual = await check();
+      expect(actual.count).toBe(planned.count);
+      expect(actual.measuredMinutes).toBe(planned.measuredMinutes);
+      expect(actual.estimateMinutes, "better staffing changes the estimate for the same entrants").toBeLessThan(planned.estimateMinutes);
+
+      expect((await admin.post("/api/admin/shift-plan/auto", { data: { date: day } })).status()).toBe(200);
+      expect(await (await admin.get(planUrl)).json()).toMatchObject({
+        saved: false, effectiveSource: "actual", actual: { rows: [
+          { station: "serving", start: "11:30", end: "15:00", staff: 4 },
+          { station: "payment", start: "11:30", end: "15:00", staff: 2 },
+        ] },
+      });
+      expect(await check()).toEqual(actual);
+    } finally {
+      await control({ enabled: false });
       await admin.dispose();
     }
   });

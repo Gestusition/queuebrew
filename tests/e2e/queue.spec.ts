@@ -14,6 +14,7 @@ const coveredRoutes = [
   "GET /api/admin/shift-plan",
   "POST /api/admin/shift-plan",
   "POST /api/admin/shift-plan/auto",
+  "POST /api/admin/shift-plan/compare",
   "GET /api/admin/users",
   "POST /api/admin/users",
   "GET /api/auth/session",
@@ -807,6 +808,95 @@ test.describe.serial("live cafeteria journey", () => {
       await audit(page, "admin-model-desktop");
     } finally {
       await desktop.close();
+    }
+  });
+
+  test("plan comparison replays the same entries without changing the saved plan", async ({ browser, request }, testInfo) => {
+    const path = "/api/admin/shift-plan/compare";
+    const admin = await apiAs("comparison-admin@queuebrew.test", "admin");
+    const staff = await apiAs("comparison-staff@queuebrew.test", "staff");
+    const context = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 390, height: 844 } });
+    const control = async (data: object) => {
+      const response = await admin.post("/api/simulation", { data });
+      expect(response.status()).toBe(200);
+      return response.json();
+    };
+    try {
+      await control({ enabled: true });
+      const clock = await control({ action: "next-day", paused: true });
+      const day = clock.localClock.slice(0, 10);
+      const original = [{ station: "serving", start: "11:30", end: "12:00", staff: 3 }];
+      expect((await admin.post("/api/admin/shift-plan", { data: { date: day, rows: original } })).status()).toBe(200);
+      const observations = await request.post(`${apiURL}/api/simulation/observations`, { headers: SENSOR, data: {
+        eventId: crypto.randomUUID(), entries: [{ recordedAt: clock.clock, arrivals: 60 }],
+      } });
+      expect(observations.status()).toBe(201);
+
+      const data = { date: day, plans: [{ label: "Usual", rows: [] }] };
+      expect((await request.post(`${apiURL}${path}`, { data })).status()).toBe(401);
+      expect((await staff.post(path, { data })).status()).toBe(403);
+      const initial = await admin.post(path, { data });
+      expect(initial.status()).toBe(200);
+      expect((await initial.json()).plans[0].halfHours[0]).toMatchObject({ recordedEntries: 60, estimatedEntries: 60, extraStaffMinutes: 0 });
+      expect((await admin.post(path, { data: { ...data, plans: Array.from({ length: 4 }, () => data.plans[0]) } })).status()).toBe(400);
+
+      await signIn(context, "comparison-admin@queuebrew.test", "admin");
+      const page = await context.newPage();
+      await page.goto(surfaces.admin);
+      await page.getByRole("button", { name: "Shifts", exact: true }).click();
+      const panel = page.getByRole("region", { name: "Plan comparison" });
+      await expect(panel).toBeVisible();
+      await expect(panel).toContainText(day);
+      await panel.getByRole("button", { name: "Add comparison plan" }).click();
+      await panel.getByRole("button", { name: "Copy shift draft to Plan 2" }).click();
+      const addedStaff = panel.getByRole("spinbutton", { name: "Staff for Plan 2, row 1" });
+      await expect(addedStaff).toHaveValue("3");
+      await addedStaff.fill("5");
+      const submit = panel.getByRole("button", { name: "Compare plans" });
+      await submit.focus();
+      await expect(submit).toBeFocused();
+      const result = page.waitForResponse((response) => response.url().endsWith(path) && response.request().method() === "POST");
+      await page.keyboard.press("Enter");
+      const comparison = await result;
+      expect(comparison.status()).toBe(200);
+      const report = await comparison.json();
+      expect(report).toMatchObject({ mode: "simulation", date: day });
+      expect(report.plans.map((plan: { halfHours: unknown[] }) => plan.halfHours[0])).toMatchObject([
+        { recordedEntries: 60, estimatedEntries: 60, extraStaffMinutes: 30 },
+        { recordedEntries: 60, estimatedEntries: 60, extraStaffMinutes: 90 },
+      ]);
+      expect(report.plans[1].halfHours[1]).toMatchObject({ recordedEntries: 0, meanWaitMinutes: null, p90WaitMinutes: null, shareOverAlert: null });
+      const results = panel.getByRole("region", { name: "Comparison results" });
+      await expect(results).toContainText("Model estimates");
+      await expect(results).toContainText("Simulation entries");
+      const firstSlot = results.getByRole("region", { name: "11:30 to 12:00" });
+      await expect(firstSlot).toContainText("Plan 1");
+      await expect(firstSlot).toContainText("Plan 2");
+      expect((await (await admin.get(`/api/admin/shift-plan?date=${day}`)).json()).rows).toEqual(original);
+
+      await hideDevOverlay(page);
+      for (const width of [320, 390, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${width}px reflow`).toBeLessThanOrEqual(1);
+        const controls = await panel.locator("button, input, select").evaluateAll((elements) =>
+          elements.map((element) => {
+            const { width, height } = element.getBoundingClientRect();
+            return { width, height };
+          }));
+        expect(controls.every((size) => size.width >= 44 && size.height >= 44), `${width}px targets`).toBe(true);
+        const audit = await new AxeBuilder({ page }).include('[aria-labelledby="compare-plans-heading"]')
+          .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+        expect(audit.violations).toEqual([]);
+        if (width !== 320) await firstSlot.screenshot({ path: testInfo.outputPath(`comparison-${width}.png`) });
+      }
+      await control({ enabled: false });
+      const live = await (await admin.post(path, { data })).json();
+      expect(live).toMatchObject({ mode: "live" });
+      expect(live.plans[0].halfHours[0]).toMatchObject({ recordedEntries: 0, meanWaitMinutes: null });
+    } finally {
+      try { await control({ enabled: false }); } finally {
+        await Promise.all([admin.dispose(), staff.dispose(), context.close()]);
+      }
     }
   });
 

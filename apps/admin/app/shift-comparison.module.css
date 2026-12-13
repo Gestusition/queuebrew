@@ -1,0 +1,27 @@
+.comparison { color: #253047; }
+.comparison .control { min-width: 44px; min-height: 44px; }
+.comparison .control:focus-visible { outline: 3px solid #244bc7; outline-offset: 2px; }
+.comparison .primary { background: #244bc7; border-color: #244bc7; color: #fff; }
+.comparison .control:disabled { cursor: not-allowed; }
+.candidate { min-width: 0; margin: 14px 0; padding: 12px; border: 1px solid #dce3ef; border-radius: 12px; }
+.candidate legend { padding: 0 4px; font-size: 14px; font-weight: 650; }
+.row { display: grid; grid-template-columns: minmax(140px, 1.5fr) repeat(3, minmax(80px, 1fr)) auto; gap: 8px; align-items: end; margin-bottom: 10px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.note { margin: 6px 0; color: #44536b; font-size: 13px; line-height: 1.45; }
+.note:empty { margin: 0; }
+.error { margin: 12px 0; color: #8f2639; font-size: 13px; white-space: pre-line; }
+.results { margin-top: 14px; }
+.results h3 { margin: 0 0 6px; font-size: 17px; }
+.slot { margin-top: 12px; padding: 12px 0 4px; border-top: 1px solid #dce3ef; }
+.slot h4 { margin: 0; font-size: 14px; }
+.planCards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 8px; }
+.resultPlan { min-width: 0; padding: 12px; border: 1px solid #dce3ef; border-radius: 12px; background: #fff; }
+.resultPlan h5 { margin: 0 0 8px; font-size: 13px; }
+.slot dl { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.slot dt { color: #44536b; font-size: 12px; overflow-wrap: anywhere; }
+.slot dd { margin: 3px 0 0; color: #253047; font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .row input, .row select { max-width: 100%; }
+  .row button { justify-self: start; }
+}

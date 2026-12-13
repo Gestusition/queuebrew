@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 import clock
 import datamode
 import model
+import shift_comparison
 import simulation
 import staffing
 import wait_model
@@ -90,6 +91,7 @@ app.include_router(simulation.router)
 app.include_router(observations_router)
 app.include_router(payments_router)
 app.include_router(shifts_router)
+app.include_router(shift_comparison.router)
 
 
 @app.exception_handler(HTTPException)

@@ -244,12 +244,12 @@ def summary(triples: list[tuple[float, float, float]]) -> dict:
     }
 
 
-def field_check() -> dict:
+def field_check(*, include_days: bool = False, mode: str | None = None, now: datetime | None = None) -> dict:
     """Estimates at the door, with and without pace calibration, against waits measured at the register."""
     profile = get_profile()
     zone = profile.zone
-    mode = datamode.current_mode()
-    now = clock.now()
+    mode = mode or datamode.current_mode()
+    now = now or clock.now()
     today = now.astimezone(zone).date()
     means = profile.service_seconds()
     usual = profile.usual_staff()
@@ -264,6 +264,7 @@ def field_check() -> dict:
         for day, entries, matches, paid in matched
     ]
     rows_out: list[tuple[float, float, float, float]] = []
+    by_day = defaultdict(list)
     model_error = None
     for day, entries, matches, paid, rows in days:
         minutes = [local_minutes(moment, zone) for moment in entries]
@@ -287,7 +288,10 @@ def field_check() -> dict:
             if OPEN_MINUTE <= minutes[index] < CLOSE_MINUTE:
                 # Door to press includes the walk to the line and service; neither is queueing.
                 measured = max(0.0, wait - service_minutes - walk_minutes)
-                rows_out.append((minutes[index], float(plain[index]), float(calibrated[index]), measured))
+                comparison = (float(plain[index]), float(calibrated[index]), measured)
+                rows_out.append((minutes[index], *comparison))
+                if include_days:
+                    by_day[day.isoformat()].append(comparison)
     half_hours = []
     for start in range(OPEN_MINUTE, CLOSE_MINUTE, 30):
         selected = [row[1:] for row in rows_out if start <= row[0] < start + 30]
@@ -304,4 +308,5 @@ def field_check() -> dict:
         "halfHours": half_hours,
         "simulationMaeMinutes": wait_model.SIMULATION_MAE_MINUTES,
         "modelError": model_error,
+        **({"byDay": {day: summary(samples) for day, samples in by_day.items()}} if include_days else {}),
     }

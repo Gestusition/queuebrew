@@ -9,6 +9,7 @@ const ADMIN = "admin@queuebrew.test";
 const coveredRoutes = [
   "GET /api/health",
   "GET /api/config",
+  "GET /api/admin/kpis",
   "POST /api/admin/config",
   "GET /api/admin/model",
   "GET /api/admin/shift-plan",
@@ -807,6 +808,102 @@ test.describe.serial("live cafeteria journey", () => {
       await audit(page, "admin-model-desktop");
     } finally {
       await desktop.close();
+    }
+  });
+
+  test("daily KPIs summarize the active mode and reflow across viewport sizes", async ({ browser, request }, testInfo) => {
+    const path = "/api/admin/kpis?days=1";
+    expect((await request.get(`${apiURL}${path}`)).status(), "signed-out KPI access").toBe(401);
+    const staff = await apiAs("kpi-staff@queuebrew.test", "staff");
+    const admin = await apiAs("kpi-admin@queuebrew.test", "admin");
+    const context = await browser.newContext({ viewport: { width: 320, height: 820 }, reducedMotion: "reduce" });
+    try {
+      expect((await staff.get(path)).status()).toBe(403);
+      const control = async (data: object) => {
+        const response = await admin.post("/api/simulation", { data });
+        expect(response.status()).toBe(200);
+        return response.json();
+      };
+      const fresh = await control({ enabled: true, action: "next-day", paused: true, speed: 300 });
+      const date = (fresh.localClock as string).slice(0, 10);
+      const opened = Date.parse(fresh.clock as string);
+      const at = (offsetMinutes: number) => new Date(opened + offsetMinutes * 60_000).toISOString();
+      await control({ paused: false });
+      await expect.poll(async () => {
+        const status = await (await admin.get("/api/simulation")).json();
+        return Date.parse(status.clock) - opened;
+      }, { intervals: [250, 500, 1000], timeout: 20_000 }).toBeGreaterThan(10 * 60_000);
+      await control({ paused: true });
+
+      expect((await request.post(`${apiURL}/api/simulation/observations`, {
+        headers: SENSOR,
+        data: { eventId: crypto.randomUUID(), entries: [{ recordedAt: at(1), arrivals: 2 }, { recordedAt: at(2), arrivals: 1 }] },
+      })).status()).toBe(201);
+      expect((await request.post(`${apiURL}/api/simulation/payments`, {
+        headers: SENSOR,
+        data: { eventId: crypto.randomUUID(), payments: [{ paidAt: at(4), partySize: 2 }, { paidAt: at(5), partySize: 1 }] },
+      })).status()).toBe(201);
+      const planResponse = await admin.post("/api/admin/shift-plan", {
+        data: { date, rows: [{ station: "serving", start: "11:30", end: "11:35", staff: 4 }] },
+      });
+      expect(planResponse.status()).toBe(200);
+
+      const report = await (await admin.get(path)).json();
+      expect(report).toMatchObject({ mode: "simulation", days: [{
+        date, recordedEntries: 3, eligibleEntries: 3, estimatedEntries: 3,
+        matchedPayments: 3, extraStaffMinutes: 10, staffingSource: "manual", partialDay: true,
+      }] });
+      const metrics = report.days[0];
+      expect(metrics.highestWaitMinutes).toBeGreaterThanOrEqual(metrics.meanWaitMinutes);
+      expect(metrics.shareOverAlert).toBeGreaterThanOrEqual(0);
+      expect(metrics.shareOverAlert).toBeLessThanOrEqual(1);
+      expect(typeof metrics.registerMaeMinutes).toBe("number");
+      expect(typeof metrics.registerBiasMinutes).toBe("number");
+      const register = await (await admin.get("/api/admin/model")).json();
+      expect(register.mode).toBe("simulation");
+
+      await signIn(context, "kpi-admin@queuebrew.test", "admin");
+      const page = await context.newPage();
+      await page.goto(surfaces.admin);
+      await hideDevOverlay(page);
+      const navigation = page.getByRole("navigation", { name: "Dashboard sections" });
+      const kpis = navigation.getByRole("button", { name: "KPIs", exact: true });
+      await kpis.focus();
+      await page.keyboard.press("Enter");
+      await expect(kpis).toHaveAttribute("aria-current", "page");
+      await expect(page.getByRole("heading", { name: "Daily KPIs", exact: true })).toBeVisible();
+      const region = page.getByRole("region", { name: "Daily operational metrics" });
+      await expect(region.getByText("Simulation records", { exact: true })).toBeVisible();
+      const day = region.getByRole("article", { name: date + " (partial day)", exact: true });
+      await expect(day).toContainText("Saved staff plan");
+      await expect(day).toContainText("3 estimated, 3 eligible, 3 recorded entries. 3 matched payments.");
+      for (const label of ["Mean estimated wait", "Highest estimated wait", "Share over alert", "Register error (MAE)", "Register bias", "Extra staff-minutes"]) {
+        await expect(day.getByText(label, { exact: true })).toBeVisible();
+      }
+
+      for (const width of [320, 390, 1440]) {
+        await page.setViewportSize({ width, height: 820 });
+        for (const target of await navigation.getByRole("button").all()) {
+          const bounds = await target.boundingBox();
+          expect(bounds?.width).toBeGreaterThanOrEqual(44);
+          expect(bounds?.height).toBeGreaterThanOrEqual(44);
+          expect(bounds!.x).toBeGreaterThanOrEqual(0);
+          expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+        const audit = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+        expect(audit.violations).toEqual([]);
+        if (width !== 320) await page.screenshot({ path: testInfo.outputPath(`kpi-${width}.png`), fullPage: true });
+      }
+
+      await control({ enabled: false });
+      const live = await (await admin.get(path)).json();
+      expect(live.mode).toBe("live");
+      expect(live.days).not.toContainEqual(expect.objectContaining({ date, recordedEntries: 3, matchedPayments: 3 }));
+      expect((await admin.get("/api/admin/kpis?days=0")).status()).toBe(400);
+    } finally {
+      await admin.post("/api/simulation", { data: { enabled: false } });
+      await Promise.all([staff.dispose(), admin.dispose(), context.close()]);
     }
   });
 

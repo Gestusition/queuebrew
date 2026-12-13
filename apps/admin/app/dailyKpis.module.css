@@ -1,0 +1,37 @@
+.content {
+  padding: 14px;
+  color: #344156;
+  font-size: 14px;
+}
+
+.content p { margin: 0; line-height: 1.5; }
+
+.days {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.day {
+  min-width: 0;
+  padding: 14px;
+  color: #243247;
+  background: #fff;
+  border: 1px solid #dce3ed;
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+
+.day h3 { margin: 0 0 4px; color: #243247; font-size: 16px; }
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin: 14px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.metrics dt, .coverage { color: #4c5b70; font-size: 12px; line-height: 1.4; }
+.metrics dd { margin: 3px 0 0; color: #243247; font-weight: 650; }

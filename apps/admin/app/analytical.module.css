@@ -1,0 +1,6 @@
+.content { padding: 16px; color: #292e37; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 12px; border: 0; padding: 0; margin: 12px 0; min-inline-size: 0; align-items: end; }
+.fields label { display: grid; gap: 4px; }
+.fields input, .fields select, .fields button { width: 100%; min-height: 44px; min-width: 44px; border: 1px solid #707784; border-radius: 8px; background: #fff; color: #252a34; padding: 6px 8px; }
+.fields button { background: #263958; color: #fff; font-weight: 600; }
+.fields dd { margin: 0; font-weight: 650; }

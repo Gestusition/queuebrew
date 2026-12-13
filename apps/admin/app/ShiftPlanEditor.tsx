@@ -4,6 +4,7 @@ import { apiFetch, postJson } from "@queuebrew/shared/api";
 import { type AppConfig, STATION_IDS, type StationId } from "@queuebrew/shared/cafeteria";
 import { Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { ShiftPlanComparison } from "./ShiftPlanComparison";
 import styles from "./settings.module.css";
 import type { ShiftPlan, ShiftRow } from "./types";
 
@@ -215,6 +216,8 @@ export function ShiftPlanEditor({ config, onConfigChange }: { config: AppConfig;
           </div>
         </div>
       </section>
+      {plan && <ShiftPlanComparison key={`${plan.mode}:${plan.date}`} date={plan.date} initialRows={plan.rows}
+        draftRows={rows} profile={profile} maxStaff={plan.maxStaff} />}
     </div>
   );
 }

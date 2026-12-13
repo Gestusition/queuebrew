@@ -1,0 +1,144 @@
+from datetime import date, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+import clock
+import database
+import shift_comparison
+import staffing
+from cafeteria import default_profile
+from pydantic import ValidationError
+
+DAY = date(2026, 10, 5)
+ADMIN = {"email": "comparison@queuebrew.test", "role": "admin"}
+ADDED_STAFF = [
+    {"station": "serving", "start": "11:45", "end": "12:15", "staff": 4},
+    {"station": "payment", "start": "13:00", "end": "13:30", "staff": 2},
+]
+
+
+def comparison(*plans, day=DAY):
+    return shift_comparison.ComparisonInput(
+        date=day, plans=[{"label": f"Plan {index}", "rows": rows} for index, rows in enumerate(plans, 1)]
+    )
+
+
+class PlanComparisonInputTests(TestCase):
+    def test_one_and_three_are_accepted_and_zero_or_four_are_rejected(self):
+        self.assertEqual(len(comparison([]).plans), 1)
+        self.assertEqual(len(comparison([], [], []).plans), 3)
+        for plans in ((), ([], [], [], [])):
+            with self.subTest(plans=plans), self.assertRaises(ValidationError):
+                comparison(*plans)
+
+    def test_station_count_time_and_overlaps_use_shift_validation(self):
+        first = ADDED_STAFF[0]
+        invalid = [
+            [{**first, "station": "unknown"}],
+            [{**first, "staff": True}],
+            [{**first, "staff": 7}],
+            [{**first, "start": "25:00"}],
+            [{**first, "end": "11:00"}],
+            [first, {**first, "start": "12:00", "end": "12:30"}],
+        ]
+        for rows in invalid:
+            with self.subTest(rows=rows), self.assertRaises(ValidationError):
+                comparison(rows)
+        rows = [first, {**first, "start": "12:15", "end": "12:30"}, {**first, "station": "payment"}]
+        self.assertEqual(len(comparison(rows).plans[0].rows), 3)
+
+
+class PlanComparisonTests(TestCase):
+    def setUp(self):
+        folder = self.enterContext(TemporaryDirectory(prefix="queuebrew-comparison-"))
+        self.enterContext(patch.object(database, "DATABASE_PATH", Path(folder) / "queuebrew.sqlite3"))
+        self.profile = default_profile()
+        self.enterContext(patch.object(shift_comparison, "get_profile", return_value=self.profile))
+        self.mode = self.enterContext(patch.object(shift_comparison.datamode, "current_mode", return_value="live"))
+        database.initialize_database()
+
+    def add_entries(self, rows):
+        zone = ZoneInfo(self.profile.timezone)
+        with database.connection() as db:
+            db.executemany(
+                "INSERT INTO observations(recorded_at, arrivals, departures, source) VALUES (?, ?, 0, ?)",
+                [
+                    (clock.iso(datetime.fromisoformat(at).replace(tzinfo=zone)), count, source)
+                    for at, count, source in rows
+                ],
+            )
+
+    def test_shared_cohort_percentile_strict_alert_and_staff_minutes(self):
+        self.add_entries(
+            [
+                (f"{DAY}T11:20:00", 1, "sensor"),
+                (f"{DAY}T11:30:00", 2, "sensor"),
+                (f"{DAY}T12:29:00", 1, "sensor"),
+                (f"{DAY}T12:30:00", 1, "sensor"),
+                (f"{DAY}T15:00:00", 1, "sensor"),
+                (f"{DAY}T11:33:00", 7, "simulation"),
+                ("2026-10-06T11:30:00", 9, "sensor"),
+            ]
+        )
+        with patch.object(
+            shift_comparison.wait_model, "estimates_for_entries", return_value=[0, 3, 10, 15, 5]
+        ) as replay:
+            result = shift_comparison.compare_shift_plans(comparison([], ADDED_STAFF, ADDED_STAFF), ADMIN)
+        self.assertEqual(replay.call_count, 3)
+        self.assertTrue(all(call.args[0] == [680, 690, 690, 749, 750] for call in replay.call_args_list))
+        plain, extra, identical = result["plans"]
+        self.assertEqual(extra["halfHours"], identical["halfHours"])
+        first, second, third, empty = extra["halfHours"][:4]
+        self.assertEqual(
+            first,
+            {
+                "start": "11:30",
+                "end": "12:00",
+                "recordedEntries": 2,
+                "estimatedEntries": 2,
+                "meanWaitMinutes": 6.5,
+                "p90WaitMinutes": 9.3,
+                "shareOverAlert": 0.0,
+                "extraStaffMinutes": 30,
+            },
+        )
+        self.assertEqual(plain["halfHours"][0]["extraStaffMinutes"], 0)
+        self.assertEqual(second["extraStaffMinutes"], 30)
+        self.assertEqual(second["shareOverAlert"], 1.0)
+        self.assertEqual(third["meanWaitMinutes"], 5)
+        self.assertEqual(empty["extraStaffMinutes"], 30)
+        self.assertIsNone(empty["meanWaitMinutes"])
+        self.assertIsNone(empty["p90WaitMinutes"])
+        self.assertIsNone(empty["shareOverAlert"])
+
+    def test_mode_and_database_contents_are_preserved(self):
+        saved = [{"station": "payment", "start": "12:00", "end": "12:30", "staff": 2}]
+        staffing.store_plan("live", DAY, saved, "manual", ADMIN["email"])
+        self.add_entries([(f"{DAY}T11:45:00", 1, "sensor"), (f"{DAY}T11:45:00", 4, "simulation")])
+        with database.connection() as db:
+            before = list(db.iterdump())
+        with patch.object(staffing, "resolved_plan") as resolve:
+            live = shift_comparison.compare_shift_plans(comparison(ADDED_STAFF), ADMIN)
+            self.mode.return_value = "simulation"
+            simulated = shift_comparison.compare_shift_plans(comparison(ADDED_STAFF), ADMIN)
+        resolve.assert_not_called()
+        self.assertEqual(live["mode"], "live")
+        self.assertEqual(live["plans"][0]["halfHours"][0]["recordedEntries"], 1)
+        self.assertEqual(simulated["mode"], "simulation")
+        self.assertEqual(simulated["plans"][0]["halfHours"][0]["recordedEntries"], 4)
+        with database.connection() as db:
+            self.assertEqual(list(db.iterdump()), before)
+
+    def test_missing_model_retains_recorded_entry_count_and_cost(self):
+        self.add_entries([(f"{DAY}T11:45:00", 3, "sensor")])
+        error = shift_comparison.wait_model.ModelLoadError("Missing model")
+        with patch.object(shift_comparison.wait_model, "estimates_for_entries", side_effect=error):
+            result = shift_comparison.compare_shift_plans(comparison(ADDED_STAFF), ADMIN)
+        first = result["plans"][0]["halfHours"][0]
+        self.assertEqual(first["recordedEntries"], 3)
+        self.assertEqual(first["estimatedEntries"], 0)
+        self.assertIsNone(first["meanWaitMinutes"])
+        self.assertEqual(first["extraStaffMinutes"], 30)

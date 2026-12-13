@@ -544,7 +544,8 @@ test.describe.serial("live cafeteria journey", () => {
       const removeButtons = page.getByRole("button", { name: /^Remove shift/ });
       while (await removeButtons.count()) await removeButtons.first().click();
       await page.getByRole("button", { name: "Add shift" }).click();
-      await page.getByRole("combobox", { name: "Station" }).selectOption("serving");
+      const plannedShiftEditor = page.locator('[aria-labelledby="shift-plan-heading"]');
+      await plannedShiftEditor.getByRole("combobox", { name: "Station" }).selectOption("serving");
       await page.getByLabel("From").fill("11:30");
       await page.getByLabel("To", { exact: true }).fill("13:00");
       await page.getByLabel("Staff", { exact: true }).fill("3");

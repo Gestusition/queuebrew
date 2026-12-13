@@ -1,5 +1,6 @@
 "use client";
 
+import { AnalyticalWhatIf } from './AnalyticalWhatIf';
 import { apiFetch, POLL_INTERVAL_MS } from "@queuebrew/shared/api";
 import { AppHeader, type HeaderBadge } from "@queuebrew/shared/AppHeader";
 import { AccountMenu, AuthGate } from "@queuebrew/shared/auth";
@@ -505,7 +506,7 @@ function AdminDashboard() {
           </section>
         )}
 
-        {view === "model" && profile && <ModelView data={data} check={check} />}
+        {view === "model" && profile && <><ModelView data={data} check={check} /><AnalyticalWhatIf profile={profile} now={data.now} /></>}
 
         {view === "shifts" && config && <ShiftPlanEditor config={config} onConfigChange={setConfig} />}
 

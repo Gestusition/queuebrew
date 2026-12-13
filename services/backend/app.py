@@ -2,6 +2,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
+import analytical
 import clock
 import datamode
 import model
@@ -90,6 +91,7 @@ app.include_router(simulation.router)
 app.include_router(observations_router)
 app.include_router(payments_router)
 app.include_router(shifts_router)
+app.include_router(analytical.router)
 
 
 @app.exception_handler(HTTPException)

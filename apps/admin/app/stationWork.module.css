@@ -1,0 +1,11 @@
+.content { padding: 16px; color: #283240; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); gap: 12px; padding: 0; border: 0; min-width: 0; align-items: end; }
+.fields legend { font-weight: 650; margin-bottom: 12px; }
+.fields label { display: grid; gap: 4px; }
+.fields input, .fields select, .fields button { width: 100%; min-height: 44px; min-width: 44px; border-radius: 8px; background: #fff; color: #252c38; border: 1px solid #687589; padding: 6px 8px; }
+.fields button { background: #294569; color: #fff; font-weight: 650; }
+.table { overflow-x: auto; }
+.table table { border-collapse: collapse; width: 100%; text-align: left; }
+.table th, .table td { padding: 8px; border-bottom: 1px solid #d8dee7; }
+.table caption { text-align: left; font-weight: 650; }
+.content dd { margin-left: 0; margin-bottom: 8px; }

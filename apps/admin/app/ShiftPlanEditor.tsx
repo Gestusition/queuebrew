@@ -4,6 +4,7 @@ import { apiFetch, postJson } from "@queuebrew/shared/api";
 import { type AppConfig, STATION_IDS, type StationId } from "@queuebrew/shared/cafeteria";
 import { Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { StationWork } from './StationWork';
 import styles from "./settings.module.css";
 import type { ShiftPlan, ShiftRow } from "./types";
 
@@ -302,12 +303,14 @@ export function ShiftPlanEditor({ config, onConfigChange }: { config: AppConfig;
                   </button>
                 </>
               )}
-            </>
+                </>
           )}
           {status?.area === "actual" && <p className={styles.status} data-tone={status.tone}
             role={status.tone === "error" ? "alert" : "status"}>{status.text}</p>}
         </div>
       </section>
+      {selectedPlan && <StationWork key={JSON.stringify([date, selectedPlan.mode, selectedPlan.rows, selectedPlan.actual])}
+        date={date} mode={selectedPlan.mode} profile={profile} />}
     </div>
   );
 }

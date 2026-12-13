@@ -12,6 +12,8 @@ const coveredRoutes = [
   "POST /api/admin/config",
   "GET /api/admin/model",
   "GET /api/admin/shift-plan",
+  "GET /api/admin/shift-plan/work-samples",
+  "POST /api/admin/shift-plan/work-samples",
   "POST /api/admin/shift-plan",
   "POST /api/admin/shift-plan/actual-now",
   "POST /api/admin/shift-plan/actual/confirm",
@@ -1003,4 +1005,35 @@ test.describe.serial("live cafeteria journey", () => {
       expect((await request.post(`${apiURL}/api/observations`, { headers: SENSOR, data })).status(), `observation ${index + 1}`).toBe(201);
     }
   });
+});
+
+test("admins record observed station utilization beside the IE reference", async ({ browser }, testInfo) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    expect((await context.request.post(surfaces.admin + "/api/auth/dev-login", { data: { email: ADMIN, role: "admin" } })).status()).toBe(200);
+    const page = await context.newPage();
+    await page.goto(surfaces.admin);
+    await page.getByRole("button", { name: "Shifts", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Save shift plan" })).toBeEnabled();
+    await page.getByLabel("Service date").fill("2026-11-30");
+    const panel = page.getByRole("region", { name: "IE staffing and observed utilization" });
+    await expect(panel).toContainText("early main-dish helper");
+    await expect(panel).toContainText("Unobserved");
+    await panel.getByLabel("Observation start").fill("12:00");
+    await panel.getByLabel("Observation end").fill("12:30");
+    await panel.getByLabel("Staffed server-minutes").fill("30");
+    await panel.getByLabel("Busy server-minutes").fill("15");
+    await panel.getByRole("button", { name: "Save work observation" }).press("Enter");
+    await expect(panel).toContainText("50% · 15 busy / 30 staffed");
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect((await panel.getByRole("button", { name: "Save work observation" }).boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      const results = await new AxeBuilder({ page }).include('[aria-labelledby="station-work-title"]')
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(results.violations).toEqual([]);
+      await panel.screenshot({ path: testInfo.outputPath(`station-work-${width}.png`) });
+    }
+  } finally {
+    await context.close();
+  }
 });

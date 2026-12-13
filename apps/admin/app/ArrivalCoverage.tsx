@@ -1,6 +1,6 @@
 "use client";
 
-import { apiFetch } from "@queuebrew/shared/api";
+import { apiFetch, POLL_INTERVAL_MS } from "@queuebrew/shared/api";
 import { useEffect, useState } from "react";
 import type { DataMode } from "@queuebrew/shared/cafeteria";
 import styles from "./stationWork.module.css";
@@ -26,6 +26,7 @@ export function ArrivalCoverage() {
 
   useEffect(() => {
     const controller = new AbortController();
+    let timer: number;
     async function load() {
       try {
         const response = await apiFetch(`/api/admin/kpis/arrival-coverage${date ? `?serviceDate=${date}` : ""}`, { signal: controller.signal });
@@ -34,10 +35,12 @@ export function ArrivalCoverage() {
         setError(false);
       } catch {
         if (!controller.signal.aborted) setError(true);
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(load, POLL_INTERVAL_MS * 6);
       }
     }
     void load();
-    return () => controller.abort();
+    return () => { controller.abort(); window.clearTimeout(timer); };
   }, [date]);
 
   const shown = report && (!date || report.date === date) ? report : null;

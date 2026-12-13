@@ -24,6 +24,7 @@ import { SettingsView } from "./settings";
 import { ShiftPlanEditor } from "./ShiftPlanEditor";
 import { SimulationPanel, useSimulationStatus } from "./SimulationPanel";
 import { StaffNowEditor } from "./StaffNowEditor";
+import { TimedTaskRecorder } from "./TimedTaskRecorder";
 import type { Dashboard, Estimate, HeatCell, ModelCheck } from "./types";
 
 type View = "dashboard" | "patterns" | "model" | "shifts" | "settings";
@@ -431,6 +432,7 @@ function AdminDashboard() {
           <div><h1>{VIEWS[view].title}</h1><p>{VIEWS[view].subtitle}</p></div>
           {view === "dashboard" && <DateRangeMenu days={days} onChange={setDays} />}
         </div>
+        <TimedTaskRecorder />
         {connection === "offline" && !demoEnabled && (
           <div className={styles.previewNotice} role="status">
             API connection unavailable. Live data may be stale.

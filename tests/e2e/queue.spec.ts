@@ -846,3 +846,93 @@ test.describe.serial("live cafeteria journey", () => {
     }
   });
 });
+
+test("admins time tasks across views and export anonymous results from their browser tab", async ({ browser }, testInfo) => {
+  const nonAdmin = await browser.newContext();
+  const context = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 390, height: 844 } });
+  try {
+    const restricted = await nonAdmin.newPage();
+    await restricted.goto(surfaces.admin);
+    await expect(restricted.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await expect(restricted.getByRole("region", { name: "Timed task recorder" })).toHaveCount(0);
+    await signIn(nonAdmin, "recorder-staff@queuebrew.test", "staff");
+    await restricted.reload();
+    await expect(restricted.getByRole("heading", { name: "No access" })).toBeVisible();
+    await expect(restricted.getByRole("region", { name: "Timed task recorder" })).toHaveCount(0);
+
+    await signIn(context, "recorder-admin@queuebrew.test", "admin");
+    const page = await context.newPage();
+    await page.clock.install({ time: new Date("2025-04-15T12:00:00Z") });
+    await page.goto(surfaces.admin);
+    const recorder = page.getByRole("region", { name: "Timed task recorder" });
+    const summary = recorder.locator("summary");
+    const timer = recorder.getByRole("timer", { name: "Elapsed time" });
+    const status = recorder.getByRole("status");
+    const start = recorder.getByRole("button", { name: "Start", exact: true });
+    const finish = recorder.getByRole("button", { name: "Finish", exact: true });
+    const exportButton = recorder.getByRole("button", { name: "Export CSV" });
+
+    await expect(summary).toBeVisible();
+    await summary.focus();
+    await page.keyboard.press("Enter");
+    await expect(start).toBeEnabled();
+    await expect(finish).toBeDisabled();
+    await expect(exportButton).toBeDisabled();
+    await page.clock.pauseAt(new Date("2025-04-15T12:01:00Z"));
+
+    await start.focus();
+    await page.keyboard.press("Enter");
+    await expect(finish).toBeFocused();
+    await expect(start).toBeDisabled();
+    const nav = page.getByRole("navigation", { name: "Dashboard sections" });
+    await nav.getByRole("button", { name: "Patterns" }).click();
+    await expect(page.getByRole("heading", { name: "Entry patterns" })).toBeVisible();
+    await page.clock.runFor(2500);
+    await expect(timer).toHaveText("2.500 s");
+    await expect(status).toHaveText("Task timer started.");
+    await hideDevOverlay(page);
+    await recorder.screenshot({ path: testInfo.outputPath("task-timer-running.png") });
+
+    await finish.focus();
+    await page.keyboard.press("Enter");
+    await expect(start).toBeFocused();
+    await expect(finish).toBeDisabled();
+    await expect(status).toHaveText("Task completed in 2.500 s.");
+    await start.click();
+    await page.clock.runFor(1250);
+    await finish.click();
+    await expect(status).toHaveText("Task completed in 1.250 s.");
+    await page.clock.resume();
+
+    const attempts = recorder.getByRole("list", { name: "Completed attempts" }).getByRole("listitem");
+    await expect(attempts).toHaveText(["Attempt 1 2.500 s", "Attempt 2 1.250 s"]);
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+      for (const target of [summary, start, finish, exportButton]) {
+        const rect = await target.boundingBox();
+        expect(rect?.width).toBeGreaterThanOrEqual(44);
+        expect(rect?.height).toBeGreaterThanOrEqual(44);
+      }
+      const results = await new AxeBuilder({ page }).include('[aria-label="Timed task recorder"]')
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(results.violations).toEqual([]);
+    }
+    await recorder.screenshot({ path: testInfo.outputPath("task-timer-completed.png") });
+
+    const [download] = await Promise.all([page.waitForEvent("download"), exportButton.click()]);
+    expect(download.suggestedFilename()).toBe("queuebrew-task-timings.csv");
+    let content = "";
+    for await (const chunk of await download.createReadStream()) content += chunk.toString();
+    expect(content).toBe("attempt,elapsed_ms\r\n1,2500\r\n2,1250\r\n");
+
+    await start.click();
+    await page.reload();
+    await summary.click();
+    await expect(attempts).toHaveText(["Attempt 1 2.500 s", "Attempt 2 1.250 s"]);
+    await expect(finish).toBeDisabled();
+    await expect(timer).toHaveText("1.250 s");
+  } finally {
+    await Promise.all([nonAdmin.close(), context.close()]);
+  }
+});

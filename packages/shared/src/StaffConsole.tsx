@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Check, Minus, Plus, RotateCcw } from "lucide-react";
+import { ArrowLeft, Minus, Plus, RotateCcw } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { apiFetch, POLL_INTERVAL_MS, postJson } from "./api";
 import { AppHeader } from "./AppHeader";
@@ -107,40 +107,72 @@ export function StaffConsole({ backHref, headerActions }: { backHref?: string; h
       </AppHeader>
       <main className={styles.main}>
         <h1>Staff console</h1>
-        <p className={styles.subtitle}>Press Payment done each time a customer or a group paying together finishes at the register.</p>
-        {error && <p className={styles.error} role="alert">{error}</p>}
+        {!today && (error
+          ? <p className={styles.error} role="alert">{error}</p>
+          : <p className={styles.detail} role="status">Loading register information…</p>
+        )}
         {today && (
           <>
-            {today.mode === "simulation" && <p className={styles.notice}>Simulation mode is on. Payments are saved to the simulation, not live history.</p>}
-            {today.longWait && today.waitMinutes !== null && (
-              <div className={styles.longWait} role="alert">
-                <strong>Long wait: about {Math.round(today.waitMinutes)} min</strong>
-                <span>Someone entering now is estimated to queue at least {today.waitAlertMinutes} minutes. Ask an admin to add staff in the shift plan.</span>
-              </div>
-            )}
-            <section className={styles.today} aria-label="Staffing today">
-              <StaffingLine plan={today.plan} profile={config?.profile ?? null} />
-              <ActionList actions={today.actions.filter((action) => action.kind === "change" || action.kind === "addNow")} profile={config?.profile ?? null} />
-            </section>
-            <section className={styles.panel} aria-labelledby="register-heading">
-              <h2 id="register-heading">Register</h2>
-              <div className={styles.party}>
-                <span id="party-label">Party size</span>
-                <div className={styles.stepper} role="group" aria-labelledby="party-label">
-                  <button type="button" aria-label="Decrease party size" disabled={busy || partySize <= 1} onClick={() => setPartySize((size) => Math.max(1, size - 1))}><Minus size={20} aria-hidden="true" /></button>
-                  <span className={styles.count} aria-live="polite" data-party-size>{partySize}</span>
-                  <button type="button" aria-label="Increase party size" disabled={busy || partySize >= maxParty} onClick={() => setPartySize((size) => Math.min(maxParty, size + 1))}><Plus size={20} aria-hidden="true" /></button>
+            <div className={styles.workspace}>
+              <section className={`${styles.card} ${styles.waitCard}`} aria-labelledby="wait-heading">
+                <h2 id="wait-heading">Estimated wait</h2>
+                <p className={styles.waitValue} data-available={today.waitMinutes !== null}>
+                  {today.waitMinutes === null ? "No estimate" : formatWait(today.waitMinutes)}
+                </p>
+                <p className={styles.detail}>Queueing time for someone joining now.</p>
+                <div role="alert">
+                  {today.longWait && today.waitMinutes !== null && (
+                    <div className={styles.longWait}>
+                      <strong>Long wait</strong>
+                      <span>The estimate is at least {today.waitAlertMinutes} minutes. Ask an admin to add staff in the shift plan.</span>
+                    </div>
+                  )}
                 </div>
-              </div>
-              <button type="button" className={styles.paid} disabled={busy} onClick={paymentDone}><Check size={26} aria-hidden="true" /> Payment done</button>
-              <p className={styles.message} role="status">{message}</p>
-              <button type="button" className={styles.undo} disabled={busy || !today.undoAvailable} onClick={undo}><RotateCcw size={15} aria-hidden="true" /> Undo last payment</button>
-            </section>
-            <section className={styles.stats} aria-label="Today at the register">
-              <div><span>Estimated time to pay</span><strong>{today.throughMinutes === null ? "No estimate" : formatWait(today.throughMinutes)}</strong></div>
-              <div><span>Served today</span><strong>{today.peopleServed}</strong></div>
-              <div><span>Last payment</span><strong>{lastPayment}</strong></div>
-            </section>
+              </section>
+
+              <section className={`${styles.card} ${styles.register}`} aria-labelledby="register-heading">
+                <div>
+                  <h2 id="register-heading">Register</h2>
+                  <p className={styles.detail}>Record each customer or group after they pay.</p>
+                  {today.mode === "simulation" && <p className={styles.notice}>Simulation mode is on. Payments are saved to simulation history.</p>}
+                </div>
+                <div className={styles.party}>
+                  <span id="party-label">Party size</span>
+                  <div className={styles.stepper} role="group" aria-labelledby="party-label">
+                    <button type="button" aria-label="Decrease party size" disabled={busy || partySize <= 1} onClick={() => setPartySize((size) => Math.max(1, size - 1))}>
+                      <Minus size={20} aria-hidden="true" />
+                    </button>
+                    <span className={styles.count} aria-live="polite" data-party-size>{partySize}</span>
+                    <button type="button" aria-label="Increase party size" disabled={busy || partySize >= maxParty} onClick={() => setPartySize((size) => Math.min(maxParty, size + 1))}>
+                      <Plus size={20} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+                <button type="button" className={styles.paid} disabled={busy} onClick={paymentDone}>Payment done</button>
+                <button type="button" className={styles.undo} disabled={busy || !today.undoAvailable} onClick={undo}>
+                  <RotateCcw size={16} aria-hidden="true" />
+                  Undo last payment
+                </button>
+                <p className={styles.message} role="status">{message}</p>
+                {error && <p className={styles.error} role="alert">{error}</p>}
+              </section>
+            </div>
+
+            <div className={styles.overview}>
+              <section className={`${styles.card} ${styles.staffing}`} aria-labelledby="staffing-heading">
+                <h2 id="staffing-heading">Staffing today</h2>
+                <StaffingLine plan={today.plan} profile={config?.profile ?? null} />
+                <ActionList actions={today.actions.filter((action) => action.kind === "change" || action.kind === "addNow")} profile={config?.profile ?? null} />
+              </section>
+              <section className={styles.card} aria-labelledby="stats-heading">
+                <h2 id="stats-heading">Today at the register</h2>
+                <dl className={styles.stats}>
+                  <div><dt>Estimated time to pay</dt><dd>{today.throughMinutes === null ? "No estimate" : formatWait(today.throughMinutes)}</dd></div>
+                  <div><dt>Served today</dt><dd>{today.peopleServed}</dd></div>
+                  <div><dt>Last payment</dt><dd>{lastPayment}</dd></div>
+                </dl>
+              </section>
+            </div>
           </>
         )}
       </main>

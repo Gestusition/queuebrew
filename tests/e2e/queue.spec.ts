@@ -65,6 +65,33 @@ function hideDevOverlay(page: Page) {
   return page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
 }
 
+async function expectAccessible(page: Page, label: string) {
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  const violations = results.violations.map(({ id, nodes }) => ({
+    id,
+    nodes: nodes.map(({ target, any }) => ({ target, details: any.map(({ data }) => data) })),
+  }));
+  expect(violations, `${label}: ${JSON.stringify(violations, null, 2)}`).toEqual([]);
+}
+
+async function expectStaffTargets(page: Page) {
+  const targets = await page.locator("header a, header button, main button").evaluateAll((elements) => elements.map((element) => {
+    const { width, height } = element.getBoundingClientRect();
+    return { name: element.getAttribute("aria-label") ?? element.textContent?.trim(), width, height };
+  }));
+  for (const { name, width, height } of targets) {
+    expect(width, `${name} target width`).toBeGreaterThanOrEqual(44);
+    expect(height, `${name} target height`).toBeGreaterThanOrEqual(44);
+  }
+}
+
+function registerStat(page: Page, label: string) {
+  return page.getByRole("region", { name: "Today at the register" })
+    .locator("dl > div")
+    .filter({ has: page.getByText(label, { exact: true }) })
+    .locator("dd");
+}
+
 test.describe.serial("live cafeteria journey", () => {
   test("every API route has an initial-state and access contract", async ({ request }) => {
     const schemaResponse = await request.get(`${apiURL}/openapi.json`);
@@ -300,6 +327,8 @@ test.describe.serial("live cafeteria journey", () => {
       await page.getByRole("link", { name: "Open staff console" }).click();
       await expect(page.getByRole("heading", { name: "Staff console" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Payment done" })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Estimated wait" })).toBeVisible();
+      await expectStaffTargets(page);
     } finally {
       await context.close();
     }
@@ -328,8 +357,9 @@ test.describe.serial("live cafeteria journey", () => {
       await signIn(context, "counter@queuebrew.test", "staff");
       const page = await context.newPage();
       await page.goto(surfaces.staff);
-      const wait = page.locator("section div").filter({ has: page.getByText("Estimated time to pay", { exact: true }) }).locator("strong");
-      await expect(wait).toHaveText(/^(\d+ s|\d+(\.\d)? min|No estimate)$/);
+      const duration = /^(\d+ s|\d+(\.\d)? min|No estimate)$/;
+      await expect(registerStat(page, "Estimated time to pay")).toHaveText(duration);
+      await expect(page.getByRole("region", { name: "Estimated wait" }).getByText(duration)).toBeVisible();
       const departure = await request.post(`${apiURL}/api/observations`, {
         data: { arrivals: 0, departures: 1, eventId: crypto.randomUUID() },
         headers: SENSOR,
@@ -399,6 +429,9 @@ test.describe.serial("live cafeteria journey", () => {
       await expect(page.getByText("new-staff@queuebrew.test is now staff.")).toBeVisible();
       await expect(page.getByLabel("Role for new-staff@queuebrew.test")).toHaveValue("staff");
 
+      await page.getByRole("button", { name: "Dashboard", exact: true }).click();
+      await expect(page.getByText("The daily plan is built from measured days only.", { exact: false })).toBeVisible();
+
       // Without measured days there is no automatic plan or expected count; the usual staff apply.
       await page.getByRole("button", { name: "Shifts", exact: true }).click();
       const automatic = page.getByRole("switch", { name: "Plan the staff automatically" });
@@ -407,11 +440,9 @@ test.describe.serial("live cafeteria journey", () => {
       const unmeasured = await (await context.request.get(`${surfaces.admin}/api/admin/shift-plan`)).json();
       expect(unmeasured).toMatchObject({ source: "usual", autoStaffing: true, rows: [], suggestion: { measured: false, expectedCustomers: null, slots: [] } });
       expect((await (await context.request.get(`${surfaces.admin}/api/admin/shift-plan?date=2026-01-05`)).json()).suggestion.measured).toBe(false);
-      await page.getByRole("button", { name: "Dashboard", exact: true }).click();
-      await expect(page.getByText("The daily plan is built from measured days only.", { exact: false })).toBeVisible();
-      await page.getByRole("button", { name: "Shifts", exact: true }).click();
 
       // A plan saved by hand replaces it for the day, until the automatic plan is chosen again.
+      await expect(page.getByRole("button", { name: "Save shift plan" })).toBeEnabled();
       const removeButtons = page.getByRole("button", { name: /^Remove shift/ });
       while (await removeButtons.count()) await removeButtons.first().click();
       await page.getByRole("button", { name: "Add shift" }).click();
@@ -510,8 +541,8 @@ test.describe.serial("live cafeteria journey", () => {
       await signIn(staff, "cashier@queuebrew.test", "staff");
       const page = await staff.newPage();
       await page.goto(surfaces.staff);
-      await expect(page.getByRole("heading", { name: "Register" })).toBeVisible();
-      const stat = (label: string) => page.locator("section div").filter({ has: page.getByText(label, { exact: true }) }).locator("strong");
+      await expect(page.getByRole("heading", { name: "Register", exact: true })).toBeVisible();
+      const stat = (label: string) => registerStat(page, label);
       await expect(stat("Served today")).toHaveText("0");
       await expect(stat("Last payment")).toHaveText("None yet");
       await expect(page.getByRole("button", { name: "Undo last payment" })).toBeDisabled();
@@ -638,20 +669,35 @@ test.describe.serial("live cafeteria journey", () => {
       expect(await (await admin.get("/api/payments/today")).json()).toMatchObject({ payments: 2, peopleServed: 3, undoAvailable: false });
       expect((await check()).overall.count).toBe(3);
 
-      // A burst at the door pushes the estimate over the profile's alert, and both apps show it without any setup.
-      const burst = Array.from({ length: 120 }, (_, index) => ({ recordedAt: new Date(at("11:37:00").getTime() + index * 1_000).toISOString() }));
-      expect((await request.post(`${apiURL}/api/simulation/observations`, { data: { eventId: crypto.randomUUID(), entries: burst }, headers: SENSOR })).status()).toBe(201);
-      const crowded = await (await admin.get("/api/payments/today")).json();
-      expect(crowded, "the profile test set the alert to 12 minutes").toMatchObject({ longWait: true, waitAlertMinutes: 12 });
-      expect(crowded.waitMinutes).toBeGreaterThanOrEqual(12);
       const alertContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
       try {
         await signIn(alertContext, "alerted@queuebrew.test", "staff");
         const page = await alertContext.newPage();
         await page.goto(surfaces.staff);
-        const longWait = page.getByRole("alert").filter({ hasText: "Long wait" });
-        await expect(longWait).toContainText(`Long wait: about ${Math.round(crowded.waitMinutes)} min`);
+        const wait = page.getByRole("region", { name: "Estimated wait" });
+        await expect(wait).toBeVisible();
+        const longWait = wait.getByRole("alert").filter({ hasText: "Long wait" });
+        await expect(longWait).toHaveCount(0);
+
+        // A burst at the door pushes the estimate over the profile's alert while staff are using the register.
+        const burst = Array.from({ length: 120 }, (_, index) => ({ recordedAt: new Date(at("11:37:00").getTime() + index * 1_000).toISOString() }));
+        expect((await request.post(`${apiURL}/api/simulation/observations`, { data: { eventId: crypto.randomUUID(), entries: burst }, headers: SENSOR })).status()).toBe(201);
+        const crowded = await (await admin.get("/api/payments/today")).json();
+        expect(crowded, "the profile test set the alert to 12 minutes").toMatchObject({ longWait: true, waitAlertMinutes: 12 });
+        expect(crowded.waitMinutes).toBeGreaterThanOrEqual(12);
+        await expect(wait.getByText(`${Math.round(crowded.waitMinutes)} min`, { exact: true })).toBeVisible();
+        await expect(longWait).toContainText("The estimate is at least 12 minutes. Ask an admin to add staff in the shift plan.");
+        await expect(longWait).toBeInViewport({ ratio: 1 });
+        await expect(page.getByRole("button", { name: "Payment done" })).toBeInViewport({ ratio: 1 });
+        const staffing = page.getByRole("region", { name: "Staffing today" });
+        await expect(staffing.getByRole("row", { name: "Now 1 2 1" })).toBeVisible();
+        await expect(staffing.getByRole("list", { name: "What to do now" })).toContainText("Add people now");
+        const overflowingCells = await staffing.locator("th, td").evaluateAll((cells) => cells
+          .filter((cell) => cell.scrollWidth > cell.clientWidth + 1)
+          .map((cell) => cell.textContent));
+        expect(overflowingCells, "staffing labels fit in their columns").toEqual([]);
         await hideDevOverlay(page);
+        await expectAccessible(page, "staff-long-wait");
         await page.screenshot({ path: testInfo.outputPath("staff-long-wait.png"), fullPage: true });
         await signIn(alertContext, ADMIN, "admin");
         await page.goto(surfaces.admin);
@@ -759,12 +805,7 @@ test.describe.serial("live cafeteria journey", () => {
       expect(horizontalOverflow, `${label} should not scroll horizontally`).toBeLessThanOrEqual(1);
       await hideDevOverlay(page);
       await page.screenshot({ path: testInfo.outputPath(`${label}.png`), fullPage: true });
-      const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
-      const violations = results.violations.map(({ id, nodes }) => ({
-        id,
-        nodes: nodes.map(({ target, any }) => ({ target, details: any.map(({ data }) => data) })),
-      }));
-      expect(violations, `${label}: ${JSON.stringify(violations, null, 2)}`).toEqual([]);
+      await expectAccessible(page, label);
     }
 
     const signedOut = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -782,8 +823,21 @@ test.describe.serial("live cafeteria journey", () => {
       await signIn(mobile, "phone@queuebrew.test", "staff");
       const page = await mobile.newPage();
       await page.goto(surfaces.staff);
-      await expect(page.getByRole("heading", { name: "Register" })).toBeVisible();
+      const payment = page.getByRole("button", { name: "Payment done" });
+      const wait = page.getByRole("region", { name: "Estimated wait" });
+      await expect(payment).toBeInViewport({ ratio: 1 });
+      const waitBox = (await wait.boundingBox())!;
+      const paymentBox = (await payment.boundingBox())!;
+      expect(waitBox.y + waitBox.height).toBeLessThan(paymentBox.y);
+      for (const name of ["Staffing today", "Today at the register"]) {
+        expect((await page.getByRole("region", { name }).boundingBox())!.y).toBeGreaterThan(paymentBox.y + paymentBox.height);
+      }
+      await expectStaffTargets(page);
       await audit(page, "staff-register");
+      await page.setViewportSize({ width: 320, height: 568 });
+      await expect(payment).toBeInViewport({ ratio: 1 });
+      await expectStaffTargets(page);
+      await audit(page, "staff-narrow");
     } finally {
       await mobile.close();
     }
@@ -793,8 +847,16 @@ test.describe.serial("live cafeteria journey", () => {
       await signIn(desktop, ADMIN, "admin");
       const page = await desktop.newPage();
       await page.goto(surfaces.staff);
-      await expect(page.getByRole("heading", { name: "Staff console" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Payment done" })).toBeVisible();
+      await expectStaffTargets(page);
       await audit(page, "staff-desktop");
+      await page.getByRole("button", { name: "Sign out" }).focus();
+      await page.keyboard.press("Tab");
+      await expect(page.getByRole("button", { name: "Increase party size" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page.locator("[data-party-size]")).toHaveText("2");
+      await page.keyboard.press("Tab");
+      await expect(page.getByRole("button", { name: "Payment done" })).toBeFocused();
       await page.goto(surfaces.admin);
       await page.getByRole("button", { name: "Settings" }).click();
       await expect(page.getByRole("heading", { name: "People and roles" })).toBeVisible();

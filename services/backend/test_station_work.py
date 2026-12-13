@@ -39,7 +39,9 @@ class StationWorkTest(unittest.TestCase):
                     WorkInput.model_validate(valid | invalid)
 
     def test_published_reference_and_missing_actuals(self):
-        profile = Profile.model_validate_json(Path(__file__).with_name("cafeteria.default.json").read_text(encoding="utf-8"))
+        profile = Profile.model_validate_json(
+            Path(__file__).with_name("cafeteria.default.json").read_text(encoding="utf-8")
+        )
         planned = [{"station": "serving", "start": "12:00", "end": "12:30", "staff": 3}]
         actual = [{"station": "serving", "start": "12:00", "end": "12:30", "staff": 5}]
         rows = staffing_comparison(profile, date(2026, 11, 30), planned, actual, "15:00")

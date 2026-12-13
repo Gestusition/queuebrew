@@ -1,6 +1,7 @@
 """Actual work observations and the published IE staffing reference."""
 
 from datetime import date
+from itertools import pairwise
 from sqlite3 import Connection
 from typing import Literal
 
@@ -97,7 +98,9 @@ def count_at(rows: list[dict], station: str, time: str, fallback: int | None) ->
     )
 
 
-def staffing_comparison(profile, day: date, planned: list[dict], actual: list[dict], observed_through: str) -> list[dict]:
+def staffing_comparison(
+    profile, day: date, planned: list[dict], actual: list[dict], observed_through: str
+) -> list[dict]:
     reference = ie_reference(day)
     baseline = {"serving": 2, "payment": 1}
     usual = profile.usual_staff()
@@ -109,7 +112,7 @@ def staffing_comparison(profile, day: date, planned: list[dict], actual: list[di
                 boundaries.update((row["start"], row["end"]))
         boundaries.add(observed_through)
         ordered = sorted(time for time in boundaries if profile.openTime <= time <= profile.closeTime)
-        for start, end in zip(ordered, ordered[1:], strict=False):
+        for start, end in pairwise(ordered):
             ie = count_at(reference, station, start, baseline[station])
             observed = count_at(actual, station, start, None) if end <= observed_through else None
             result.append(

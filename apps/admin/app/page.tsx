@@ -22,6 +22,7 @@ import { demoDashboard, demoModelCheck } from "./demo";
 import styles from "./page.module.css";
 import { SettingsView } from "./settings";
 import { ShiftPlanEditor } from "./ShiftPlanEditor";
+import { ArenaEvaluation } from './ArenaEvaluation';
 import { SimulationPanel, useSimulationStatus } from "./SimulationPanel";
 import { StaffNowEditor } from "./StaffNowEditor";
 import type { Dashboard, Estimate, HeatCell, ModelCheck } from "./types";
@@ -290,6 +291,7 @@ function ModelView({ data, check }: { data: Dashboard; check: ModelCheck | null 
         <StatCard label="Register error" value={minutes(overall?.calibratedMaeMinutes, 1)} empty="Not yet" note="Mean absolute error of the calibrated estimate against waits measured at the register" />
         <StatCard label="Matched payments" value={overall ? overall.count : null} note={`Register payments matched to door entries in the last ${check?.historyDays ?? 30} days`} />
       </div>
+      <ArenaEvaluation />
       <EstimateNotes estimate={estimate} />
       {estimate.paceNote && <p className={styles.emptyHint}>{estimate.paceNote}</p>}
       <section className={styles.analyticsSurface}>

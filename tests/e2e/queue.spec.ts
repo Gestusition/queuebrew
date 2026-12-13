@@ -11,6 +11,7 @@ const coveredRoutes = [
   "GET /api/config",
   "POST /api/admin/config",
   "GET /api/admin/model",
+  "GET /api/admin/ie-evaluation",
   "GET /api/admin/shift-plan",
   "POST /api/admin/shift-plan",
   "POST /api/admin/shift-plan/auto",
@@ -845,4 +846,32 @@ test.describe.serial("live cafeteria journey", () => {
       expect((await request.post(`${apiURL}/api/observations`, { headers: SENSOR, data })).status(), `observation ${index + 1}`).toBe(201);
     }
   });
+});
+
+test("admins inspect the supplied Arena scenarios and tally limitations", async ({ browser }, testInfo) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    expect((await context.request.post(surfaces.admin + "/api/auth/dev-login", { data: { email: ADMIN, role: "admin" } })).status()).toBe(200);
+    const page = await context.newPage();
+    await page.goto(surfaces.admin);
+    await page.getByRole("button", { name: "Model", exact: true }).click();
+    const panel = page.getByRole("region", { name: "Arena and scenario comparison" });
+    await expect(panel.getByRole("row", { name: /S4 \(recommended\)/ })).toContainText("1.519 min");
+    await expect(panel.getByRole("img", { name: /Mean simulated queue wait/ })).toBeVisible();
+    await expect(panel.getByRole("status")).toContainText("60 extra staff-minutes");
+    await expect(panel.getByRole("heading", { name: "S4 Arena versus the IE v2b model" })).toBeVisible();
+    await panel.getByLabel("Baseline scenario").selectOption("S0");
+    await expect(panel.getByRole("status")).toContainText("different tally windows");
+    await panel.getByLabel("Baseline scenario").selectOption("S4");
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect((await panel.getByLabel("Baseline scenario").boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      const results = await new AxeBuilder({ page }).include('[aria-labelledby="arena-evaluation-title"]')
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(results.violations).toEqual([]);
+      await panel.screenshot({ path: testInfo.outputPath(`arena-${width}.png`) });
+    }
+  } finally {
+    await context.close();
+  }
 });

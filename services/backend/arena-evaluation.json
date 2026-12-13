@@ -1,0 +1,528 @@
+{
+  "scenarios": [
+    {
+      "id": "S0",
+      "definition": "Current state: one server per station",
+      "extraStaffMinutes": 0,
+      "extraPeople": 0,
+      "recommended": false,
+      "averageWaitMinutes": 18.64602,
+      "shareOverFive": 0.74029,
+      "replications": 206,
+      "arenaMeanArrivals": null,
+      "source": "Python discrete-event simulation",
+      "averageWaitHalfWidth": 0.4652,
+      "report": "outputs/s0_python_final.csv",
+      "utilization": null
+    },
+    {
+      "id": "S1",
+      "definition": "Main dish +1 12:00-13:00",
+      "extraStaffMinutes": 60,
+      "extraPeople": 1,
+      "recommended": false,
+      "averageWaitMinutes": 8.11184,
+      "shareOverFive": 0.59633,
+      "replications": 750,
+      "arenaMeanArrivals": 469.78,
+      "source": "Arena simulation",
+      "averageWaitHalfWidth": 0.15774,
+      "report": "S1_v2_750rep.out",
+      "utilization": {
+        "soup": 0.55285,
+        "main": 0.56604,
+        "payment": 0.50767
+      }
+    },
+    {
+      "id": "S2",
+      "definition": "Main dish +1 12:00-13:00; soup-rice +1 12:00-12:30",
+      "extraStaffMinutes": 90,
+      "extraPeople": 2,
+      "recommended": false,
+      "averageWaitMinutes": 5.9123,
+      "shareOverFive": 0.48256,
+      "replications": 1100,
+      "arenaMeanArrivals": 469.63,
+      "source": "Arena simulation",
+      "averageWaitHalfWidth": 0.11543,
+      "report": "S2_v2_1100rep.out",
+      "utilization": {
+        "soup": 0.48344,
+        "main": 0.56597,
+        "payment": 0.50791
+      }
+    },
+    {
+      "id": "S3",
+      "definition": "Main dish +1 12:00-13:00; 2nd extra person soup-rice 12:00-12:30 then payment 12:30-13:00",
+      "extraStaffMinutes": 120,
+      "extraPeople": 2,
+      "recommended": false,
+      "averageWaitMinutes": 3.43322,
+      "shareOverFive": 0.3095,
+      "replications": 900,
+      "arenaMeanArrivals": 470.36,
+      "source": "Arena simulation",
+      "averageWaitHalfWidth": 0.06459,
+      "report": "S3_v2_900rep.out",
+      "utilization": {
+        "soup": 0.48405,
+        "main": 0.56669,
+        "payment": 0.44499
+      }
+    },
+    {
+      "id": "S4",
+      "definition": "Main dish +1 12:00-13:00; soup-rice +1 and payment +1 12:00-12:30",
+      "extraStaffMinutes": 120,
+      "extraPeople": 3,
+      "recommended": true,
+      "averageWaitMinutes": 1.51866,
+      "shareOverFive": 0.04755,
+      "replications": 4150,
+      "arenaMeanArrivals": 469.75,
+      "source": "Arena simulation",
+      "averageWaitHalfWidth": 0.02737,
+      "report": "S4_v2_4150rep.out",
+      "utilization": {
+        "soup": 0.48339,
+        "main": 0.56595,
+        "payment": 0.44427
+      }
+    },
+    {
+      "id": "S5",
+      "definition": "All three stations +1 12:00-13:00",
+      "extraStaffMinutes": 180,
+      "extraPeople": 3,
+      "recommended": false,
+      "averageWaitMinutes": 1.23598,
+      "shareOverFive": 0.02697,
+      "replications": 6800,
+      "arenaMeanArrivals": 469.79,
+      "source": "Arena simulation",
+      "averageWaitHalfWidth": 0.0168,
+      "report": "S5_v2_6800rep.out",
+      "utilization": {
+        "soup": 0.42973,
+        "main": 0.56599,
+        "payment": 0.39493
+      }
+    }
+  ],
+  "comparisons": {
+    "S0": [
+      {
+        "measure": "avg_wait",
+        "arena": 18.0054,
+        "python": 18.64602,
+        "diff": 0.64062,
+        "arenaReplications": 10,
+        "pythonReplications": 206,
+        "ciLow": null,
+        "ciHigh": null,
+        "arenaReport": "S0_v2_10rep.out",
+        "arenaMeanHalfWidth": 2.5223,
+        "pythonMeanHalfWidth": 0.4652
+      }
+    ],
+    "S1": [
+      {
+        "measure": "avg_wait",
+        "arena": 8.11184,
+        "python": 8.10289,
+        "diff": -0.00895,
+        "arenaReplications": 750,
+        "pythonReplications": 750,
+        "ciLow": -0.23505,
+        "ciHigh": 0.21714,
+        "arenaReport": "S1_v2_750rep.out",
+        "arenaMeanHalfWidth": 0.15774,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "pct_over_5",
+        "arena": 0.59633,
+        "python": 0.59522,
+        "diff": -0.00111,
+        "arenaReplications": 750,
+        "pythonReplications": 750,
+        "ciLow": -0.01057,
+        "ciHigh": 0.00836,
+        "arenaReport": "S1_v2_750rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "wq_soup",
+        "arena": 6.76529,
+        "python": 6.77772,
+        "diff": 0.01243,
+        "arenaReplications": 750,
+        "pythonReplications": 750,
+        "ciLow": -0.1711,
+        "ciHigh": 0.19595,
+        "arenaReport": "S1_v2_750rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "wq_main",
+        "arena": 1.00917,
+        "python": 0.9726,
+        "diff": -0.03657,
+        "arenaReplications": 750,
+        "pythonReplications": 750,
+        "ciLow": -0.0854,
+        "ciHigh": 0.01226,
+        "arenaReport": "S1_v2_750rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "wq_payment",
+        "arena": 0.33566,
+        "python": 0.35023,
+        "diff": 0.01457,
+        "arenaReplications": 750,
+        "pythonReplications": 750,
+        "ciLow": -0.01855,
+        "ciHigh": 0.0477,
+        "arenaReport": "S1_v2_750rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      }
+    ],
+    "S2": [
+      {
+        "measure": "avg_wait",
+        "arena": 5.9123,
+        "python": 5.90138,
+        "diff": -0.01092,
+        "arenaReplications": 1100,
+        "pythonReplications": 1100,
+        "ciLow": -0.17371,
+        "ciHigh": 0.15188,
+        "arenaReport": "S2_v2_1100rep.out",
+        "arenaMeanHalfWidth": 0.11543,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "pct_over_5",
+        "arena": 0.48256,
+        "python": 0.4844,
+        "diff": 0.00185,
+        "arenaReplications": 1100,
+        "pythonReplications": 1100,
+        "ciLow": -0.00853,
+        "ciHigh": 0.01222,
+        "arenaReport": "S2_v2_1100rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "wq_soup",
+        "arena": 0.2583,
+        "python": 0.26423,
+        "diff": 0.00594,
+        "arenaReplications": 1100,
+        "pythonReplications": 1100,
+        "ciLow": -0.00183,
+        "ciHigh": 0.01371,
+        "arenaReport": "S2_v2_1100rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "wq_main",
+        "arena": 1.00452,
+        "python": 0.98506,
+        "diff": -0.01946,
+        "arenaReplications": 1100,
+        "pythonReplications": 1100,
+        "ciLow": -0.07196,
+        "ciHigh": 0.03304,
+        "arenaReport": "S2_v2_1100rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "wq_payment",
+        "arena": 4.64879,
+        "python": 4.65045,
+        "diff": 0.00166,
+        "arenaReplications": 1100,
+        "pythonReplications": 1100,
+        "ciLow": -0.11863,
+        "ciHigh": 0.12195,
+        "arenaReport": "S2_v2_1100rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      }
+    ],
+    "S3": [
+      {
+        "measure": "avg_wait",
+        "arena": 3.43322,
+        "python": 3.4335,
+        "diff": 0.00028,
+        "arenaReplications": 900,
+        "pythonReplications": 900,
+        "ciLow": -0.09184,
+        "ciHigh": 0.0924,
+        "arenaReport": "S3_v2_900rep.out",
+        "arenaMeanHalfWidth": 0.06459,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "pct_over_5",
+        "arena": 0.3095,
+        "python": 0.31284,
+        "diff": 0.00333,
+        "arenaReplications": 900,
+        "pythonReplications": 900,
+        "ciLow": -0.00592,
+        "ciHigh": 0.01258,
+        "arenaReport": "S3_v2_900rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "wq_soup",
+        "arena": 0.25647,
+        "python": 0.26375,
+        "diff": 0.00728,
+        "arenaReplications": 900,
+        "pythonReplications": 900,
+        "ciLow": -0.00138,
+        "ciHigh": 0.01593,
+        "arenaReport": "S3_v2_900rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "wq_main",
+        "arena": 1.0009,
+        "python": 0.98142,
+        "diff": -0.01948,
+        "arenaReplications": 900,
+        "pythonReplications": 900,
+        "ciLow": -0.07667,
+        "ciHigh": 0.03771,
+        "arenaReport": "S3_v2_900rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "wq_payment",
+        "arena": 2.17544,
+        "python": 2.18735,
+        "diff": 0.01191,
+        "arenaReplications": 900,
+        "pythonReplications": 900,
+        "ciLow": -0.03472,
+        "ciHigh": 0.05854,
+        "arenaReport": "S3_v2_900rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      }
+    ],
+    "S4": [
+      {
+        "measure": "avg_wait",
+        "arena": 1.51866,
+        "python": 1.47852,
+        "diff": -0.04014,
+        "arenaReplications": 4150,
+        "pythonReplications": 4150,
+        "ciLow": -0.07888,
+        "ciHigh": -0.0014,
+        "arenaReport": "S4_v2_4150rep.out",
+        "arenaMeanHalfWidth": 0.02737,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "pct_over_5",
+        "arena": 0.04755,
+        "python": 0.0441,
+        "diff": -0.00345,
+        "arenaReplications": 4150,
+        "pythonReplications": 4150,
+        "ciLow": -0.00758,
+        "ciHigh": 0.00068,
+        "arenaReport": "S4_v2_4150rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "wq_soup",
+        "arena": 0.25899,
+        "python": 0.26038,
+        "diff": 0.00139,
+        "arenaReplications": 4150,
+        "pythonReplications": 4150,
+        "ciLow": -0.0026,
+        "ciHigh": 0.00538,
+        "arenaReport": "S4_v2_4150rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "wq_main",
+        "arena": 1.01787,
+        "python": 0.98842,
+        "diff": -0.02945,
+        "arenaReplications": 4150,
+        "pythonReplications": 4150,
+        "ciLow": -0.05685,
+        "ciHigh": -0.00205,
+        "arenaReport": "S4_v2_4150rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "wq_payment",
+        "arena": 0.24156,
+        "python": 0.22937,
+        "diff": -0.01219,
+        "arenaReplications": 4150,
+        "pythonReplications": 4150,
+        "ciLow": -0.02391,
+        "ciHigh": -0.00047,
+        "arenaReport": "S4_v2_4150rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      }
+    ],
+    "S5": [
+      {
+        "measure": "avg_wait",
+        "arena": 1.23598,
+        "python": 1.20005,
+        "diff": -0.03593,
+        "arenaReplications": 6800,
+        "pythonReplications": 6800,
+        "ciLow": -0.0594,
+        "ciHigh": -0.01245,
+        "arenaReport": "S5_v2_6800rep.out",
+        "arenaMeanHalfWidth": 0.0168,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "pct_over_5",
+        "arena": 0.02697,
+        "python": 0.02423,
+        "diff": -0.00274,
+        "arenaReplications": 6800,
+        "pythonReplications": 6800,
+        "ciLow": -0.00509,
+        "ciHigh": -0.0004,
+        "arenaReport": "S5_v2_6800rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "wq_soup",
+        "arena": 0.17703,
+        "python": 0.17591,
+        "diff": -0.00113,
+        "arenaReplications": 6800,
+        "pythonReplications": 6800,
+        "ciLow": -0.00343,
+        "ciHigh": 0.00118,
+        "arenaReport": "S5_v2_6800rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "wq_main",
+        "arena": 1.04119,
+        "python": 1.00628,
+        "diff": -0.03491,
+        "arenaReplications": 6800,
+        "pythonReplications": 6800,
+        "ciLow": -0.05668,
+        "ciHigh": -0.01314,
+        "arenaReport": "S5_v2_6800rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      },
+      {
+        "measure": "wq_payment",
+        "arena": 0.01754,
+        "python": 0.01758,
+        "diff": 4e-05,
+        "arenaReplications": 6800,
+        "pythonReplications": 6800,
+        "ciLow": -0.00013,
+        "ciHigh": 0.00021,
+        "arenaReport": "S5_v2_6800rep.out",
+        "arenaMeanHalfWidth": null,
+        "pythonMeanHalfWidth": null
+      }
+    ]
+  },
+  "averageDailyCustomers": 470,
+  "customerBenchmark": {
+    "customers": 35366,
+    "days": 300,
+    "pythonMeanWaitMinutes": 6.9888,
+    "estimates": [
+      {
+        "method": "Fluid estimate alone (no learning)",
+        "meanWaitMinutes": 6.98726,
+        "mae": 0.5818,
+        "rmse": 0.8677
+      },
+      {
+        "method": "Gradient boosting (monotone)",
+        "meanWaitMinutes": 6.95163,
+        "mae": 0.5028,
+        "rmse": 0.8243
+      }
+    ]
+  },
+  "matchedS4": {
+    "scenario": "S4",
+    "days": 64,
+    "seed": 20261130,
+    "arrivals": 30393,
+    "completed": 30381,
+    "methods": [
+      {
+        "label": "Python DES queue wait",
+        "meanWaitMinutes": 1.750171,
+        "differenceMinutes": 0.0,
+        "pairedInterval": null
+      },
+      {
+        "label": "Raw fluid proxy",
+        "meanWaitMinutes": 1.852299,
+        "differenceMinutes": 0.102129,
+        "pairedInterval": [
+          0.035266,
+          0.168992
+        ]
+      },
+      {
+        "label": "IE v2b predicted queue wait",
+        "meanWaitMinutes": 1.717183,
+        "differenceMinutes": -0.032988,
+        "pairedInterval": [
+          -0.099356,
+          0.033381
+        ]
+      }
+    ],
+    "arenaComparison": {
+      "replications": 4150,
+      "meanWaitMinutes": 1.518658,
+      "ieMinusArenaMinutes": 0.198526,
+      "welchInterval": [
+        -0.087845,
+        0.484896
+      ]
+    }
+  }
+}

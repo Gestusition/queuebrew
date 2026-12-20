@@ -27,6 +27,7 @@ struct Sensor {
   unsigned long streakStarted;
   float stableValue;          // for recalibration while blocked
   unsigned long stableSince;
+  unsigned long lastGoodEcho;
 };
 
 Sensor sensors[2];
@@ -39,6 +40,8 @@ unsigned long offAt[2];
 
 uint8_t nextSensor = SENSOR_A;
 unsigned long lastPing = 0;
+unsigned long lastHeartbeat = 0;
+bool lastHeartbeatHealthy = false;
 
 float distanceCm(const Sensor &sensor) {
   digitalWrite(sensor.trig, LOW);
@@ -142,6 +145,7 @@ void sensorChanged(uint8_t index, bool active, unsigned long at) {
 void readSensor(uint8_t index, unsigned long now) {
   Sensor &sensor = sensors[index];
   float distance = distanceCm(sensor);
+  if (distance < 999.0) sensor.lastGoodEcho = now;
 
   if (sensor.samples < CALIBRATION_READINGS) {
     sensor.calibration[sensor.samples++] = distance;
@@ -211,4 +215,16 @@ void loop() {
   lastPing = now;
   readSensor(nextSensor, now);
   nextSensor = nextSensor == SENSOR_A ? SENSOR_B : SENSOR_A;
+
+  bool healthy = true;
+  for (uint8_t i = 0; i < 2; i++) {
+    healthy = healthy && sensors[i].samples == CALIBRATION_READINGS &&
+              sensors[i].baseline < 999.0 && sensors[i].lastGoodEcho != 0 &&
+              now - sensors[i].lastGoodEcho < COVERAGE_ECHO_MAX_AGE_MS;
+  }
+  if (healthy != lastHeartbeatHealthy || now - lastHeartbeat >= COVERAGE_HEARTBEAT_MS) {
+    lastHeartbeat = now;
+    lastHeartbeatHealthy = healthy;
+    Serial.println(healthy ? F("{\"heartbeat\":true}") : F("{\"heartbeat\":false}"));
+  }
 }

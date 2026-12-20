@@ -78,6 +78,39 @@ class BridgeConnectionTest(unittest.TestCase):
         self.assertEqual((payload["arrivals"], payload["departures"]), (1, 0))
         self.assertTrue(payload["eventId"])
 
+    def test_heartbeat_rotates_the_stream_after_bad_counter_health(self):
+        port = SimpleNamespace(device="COM7", vid=0x2341)
+        stop = Event()
+        lines = iter([
+            b'{"heartbeat":true}', b'{"arrivals":1,"departures":0}',
+            b'{"heartbeat":false}', b'{"heartbeat":true}', b'{"arrivals":0,"departures":1}', b"",
+        ])
+        device = MagicMock()
+
+        def read_line():
+            line = next(lines)
+            if not line:
+                stop.set()
+            return line
+
+        device.readline.side_effect = read_line
+        with (
+            patch.object(bridge, "PORT", ""),
+            patch.object(bridge.list_ports, "comports", return_value=[port]),
+            patch.object(bridge.serial, "Serial") as serial_port,
+            patch.object(bridge, "post_heartbeat") as heartbeat,
+            patch.object(bridge, "send_event") as crossing,
+            redirect_stdout(io.StringIO()),
+        ):
+            serial_port.return_value.__enter__.return_value = device
+            bridge.main(stop)
+        self.assertEqual(heartbeat.call_count, 2)
+        self.assertNotEqual(heartbeat.call_args_list[0].args, heartbeat.call_args_list[1].args)
+        self.assertEqual(
+            [call.args[0]["streamId"] for call in crossing.call_args_list],
+            [call.args[0] for call in heartbeat.call_args_list],
+        )
+
     def test_foreign_sketch_output_is_reported_once_and_not_sent(self):
         port = SimpleNamespace(device="COM4", vid=0x1A86)
         stop = Event()

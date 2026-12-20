@@ -1,0 +1,98 @@
+.panel {
+  min-width: 0;
+  margin: 0 0 22px;
+  border: 1px solid #dedede;
+  border-radius: 17px;
+  background: #fff;
+  color: #253047;
+}
+
+.panel summary {
+  min-height: 44px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.content {
+  display: grid;
+  gap: 12px;
+  padding: 4px 16px 16px;
+}
+
+.hint {
+  margin: 0;
+  color: #4d5c72;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.reading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 14px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.reading [role="timer"] {
+  color: #193da9;
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.actions button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 13px;
+  border: 1px solid #75829a;
+  border-radius: 10px;
+  background: #fff;
+  color: #253047;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.actions button:first-child {
+  border-color: #244bc7;
+  background: #244bc7;
+  color: #fff;
+}
+
+.actions button:disabled { opacity: .55; cursor: not-allowed; }
+.actions button:not(:disabled):hover { border-color: #193da9; }
+.panel :is(summary, button):focus-visible { outline: 3px solid #193da9; outline-offset: 2px; }
+
+.announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.attempts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: #4d5c72;
+  font-size: 13px;
+}
+
+.attempts strong { margin-inline-start: 4px; color: #253047; }

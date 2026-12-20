@@ -1,5 +1,6 @@
 "use client";
 
+import { AnalyticalWhatIf } from "./AnalyticalWhatIf";
 import { apiFetch, POLL_INTERVAL_MS } from "@queuebrew/shared/api";
 import { AppHeader, type HeaderBadge } from "@queuebrew/shared/AppHeader";
 import { AccountMenu, AuthGate } from "@queuebrew/shared/auth";
@@ -9,6 +10,7 @@ import {
   Activity,
   Bell,
   CalendarDays,
+  ChartNoAxesColumn,
   Check,
   ChevronDown,
   ClipboardList,
@@ -18,15 +20,26 @@ import {
   Settings,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { DailyKpis } from "./DailyKpis";
+import { OccupancyHistory } from "./OccupancyHistory";
 import { demoDashboard, demoModelCheck } from "./demo";
 import styles from "./page.module.css";
 import { SettingsView } from "./settings";
 import { ShiftPlanEditor } from "./ShiftPlanEditor";
+import { ArenaEvaluation } from './ArenaEvaluation';
 import { SimulationPanel, useSimulationStatus } from "./SimulationPanel";
 import { StaffNowEditor } from "./StaffNowEditor";
+import { StopwatchValidation } from "./StopwatchValidation";
+import { TimedTaskRecorder } from "./TimedTaskRecorder";
 import type { Dashboard, Estimate, HeatCell, ModelCheck } from "./types";
 
-type View = "dashboard" | "patterns" | "model" | "shifts" | "settings";
+type View = "dashboard" | "patterns" | "model" | "shifts" | "kpis" | "settings";
+const STAFFING_LABEL: Record<Estimate["staffSource"], string> = {
+  actual: "recorded actual staffing where available",
+  manual: "the plan saved by hand",
+  auto: "the automatic plan",
+  usual: "the cafeteria's usual staffing",
+};
 type RangeDays = 7 | 30;
 
 const PERIOD_COLORS = ["#3378f6", "#7f9cd8", "#a8b3ca", "#9e86e8", "#4fb3a9", "#e0a458", "#c97b9a", "#6b7a99"];
@@ -72,6 +85,7 @@ const VIEWS: Record<View, { title: string; subtitle: string }> = {
   patterns: { title: "Entry patterns", subtitle: "Find the service hours that bring the most people through the door." },
   model: { title: "Model health", subtitle: "How the wait estimate is made and how it compares with the register." },
   shifts: { title: "Shift plan", subtitle: "Tell the estimate who is serving at each station today." },
+  kpis: { title: "Daily KPIs", subtitle: "Wait estimates, register accuracy and staffing by cafeteria day." },
   settings: { title: "Settings", subtitle: "Configure the cafeteria, data sources, and access." },
 };
 
@@ -237,25 +251,39 @@ function Breakdown({ data, days, profile }: { data: Dashboard; days: RangeDays; 
   );
 }
 
-function Heatmap({ cells, profile }: { cells: HeatCell[]; profile: CafeteriaProfile }) {
+function Heatmap({ cells, profile, occupancy = false }: {
+  cells: { day: string; hour: number; value: number | null }[];
+  profile: CafeteriaProfile;
+  occupancy?: boolean;
+}) {
   const hours = profileHours(profile);
   const days = [...new Set(cells.map((cell) => cell.day))].sort().slice(-7);
   const shown = cells.filter((cell) => days.includes(cell.day));
-  const busiest = Math.max(1, ...shown.map((cell) => cell.entries));
-  const lookup = new Map(shown.map((cell) => [`${cell.day}-${cell.hour}`, cell.entries]));
+  const busiest = Math.max(1, ...shown.map((cell) => cell.value ?? 0));
+  const lookup = new Map(shown.map((cell) => [`${cell.day}-${cell.hour}`, cell.value]));
+  const title = occupancy ? "Peak people inside by service hour" : "Entries by hour";
   return (
-    <div className={styles.heatScroll}>
-      <div className={styles.heatmap} style={{ gridTemplateColumns: `95px repeat(${hours.length}, minmax(52px, 1fr))` }}>
-        <div className={styles.heatCorner}>Day / hour</div>
-        {hours.map((hour) => <div className={styles.heatHour} key={hour}>{hourLabel(hour)}</div>)}
+    <div className={styles.heatScroll} tabIndex={0} role="region" aria-label={title}>
+      <div className={styles.heatmap} data-occupancy={occupancy} role="table" aria-label={title}
+        style={{ gridTemplateColumns: `95px repeat(${hours.length}, minmax(52px, 1fr))` }}>
+        <div className={styles.heatRow} role="row">
+          <div className={styles.heatCorner} role="columnheader">Day / hour</div>
+          {hours.map((hour) => <div className={styles.heatHour} role="columnheader" key={hour}>{hourLabel(hour)}</div>)}
+        </div>
         {days.map((day) => (
-          <div className={styles.heatRow} key={day}>
-            <div className={styles.heatDay}>{new Date(`${day}T12:00:00`).toLocaleDateString("en", { weekday: "short", day: "numeric" })}</div>
+          <div className={styles.heatRow} role="row" key={day}>
+            <div className={styles.heatDay} role="rowheader">{new Date(`${day}T12:00:00`).toLocaleDateString("en", { weekday: "short", day: "numeric" })}</div>
             {hours.map((hour) => {
-              const value = lookup.get(`${day}-${hour}`);
-              const level = value === undefined ? 0 : Math.min(4, Math.max(1, Math.ceil(value / busiest * 4)));
-              const label = value === undefined ? `${day} ${hourLabel(hour)} no entries` : `${day} ${hourLabel(hour)} ${value} entries`;
-              return <div className={styles.heatCell} data-level={level} key={hour} title={label} aria-label={label} />;
+              const value = lookup.get(`${day}-${hour}`) ?? null;
+              const level = value === null ? 0 : Math.min(4, Math.max(1, Math.ceil(value / busiest * 4)));
+              const text = value === null ? (occupancy ? "unavailable" : "no entries")
+                : occupancy ? `${value} people inside at peak` : `${value} entries`;
+              const label = `${day} ${hourLabel(hour)} ${text}`;
+              return (
+                <div className={styles.heatCell} data-level={level} key={hour} title={label} role="cell" aria-label={label}>
+                  {occupancy ? (value ?? "?") : null}
+                </div>
+              );
             })}
           </div>
         ))}
@@ -277,7 +305,7 @@ function EstimateNotes({ estimate }: { estimate: Estimate }) {
   );
 }
 
-function ModelView({ data, check }: { data: Dashboard; check: ModelCheck | null }) {
+function ModelView({ data, check, stopwatchMode }: { data: Dashboard; check: ModelCheck | null; stopwatchMode?: "live" | "simulation" }) {
   const estimate = data.estimate;
   const overall = check?.overall;
   return (
@@ -290,6 +318,7 @@ function ModelView({ data, check }: { data: Dashboard; check: ModelCheck | null 
         <StatCard label="Register error" value={minutes(overall?.calibratedMaeMinutes, 1)} empty="Not yet" note="Mean absolute error of the calibrated estimate against waits measured at the register" />
         <StatCard label="Matched payments" value={overall ? overall.count : null} note={`Register payments matched to door entries in the last ${check?.historyDays ?? 30} days`} />
       </div>
+      <ArenaEvaluation />
       <EstimateNotes estimate={estimate} />
       {estimate.paceNote && <p className={styles.emptyHint}>{estimate.paceNote}</p>}
       <section className={styles.analyticsSurface}>
@@ -330,6 +359,7 @@ function ModelView({ data, check }: { data: Dashboard; check: ModelCheck | null 
           )}
         </div>
       </section>
+      {stopwatchMode && <StopwatchValidation key={stopwatchMode} mode={stopwatchMode} />}
       <section className={styles.analyticsSurface + " " + styles.planPanel}>
         <div className={styles.surfaceHeading}><h2>Long wait alert</h2><span>Staff console and dashboard</span></div>
         <div className={styles.analyticsInset + " " + styles.alertInset}>
@@ -431,6 +461,7 @@ function AdminDashboard() {
           <div><h1>{VIEWS[view].title}</h1><p>{VIEWS[view].subtitle}</p></div>
           {view === "dashboard" && <DateRangeMenu days={days} onChange={setDays} />}
         </div>
+        <TimedTaskRecorder />
         {connection === "offline" && !demoEnabled && (
           <div className={styles.previewNotice} role="status">
             API connection unavailable. Live data may be stale.
@@ -439,7 +470,7 @@ function AdminDashboard() {
 
         {view === "dashboard" && simulation && !demoEnabled && <SimulationPanel compact />}
 
-        {view === "dashboard" && profile && (
+        {view === "dashboard" && config && profile && (
           <>
             <section className={styles.analyticsSurface + " " + styles.nowPanel} aria-labelledby="now-heading">
               <div className={styles.surfaceHeading}><h2 id="now-heading">Right now</h2><span>{data.now ? new Date(data.now).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: profile.timezone }) : ""}</span></div>
@@ -463,8 +494,9 @@ function AdminDashboard() {
                   ? `For the next 30 minutes at ${stationOrder} (counter: ${counterSplit(estimate.plan.needed.serving, profile)}), from ${estimate.plan.needed.ratePerMinute} people a minute counted at the door in the last 15 minutes`
                   : "Measured during service, once the door counter has counted 10 people today"} />
               <StatCard label="Staff now" value={`${estimate.staff.serving} / ${estimate.staff.payment}`}
-                note={`People now at ${stationOrder} (counter: ${counterSplit(estimate.staff.serving, profile)}), from today's ${estimate.staffSource === "auto" ? "automatic" : estimate.staffSource === "manual" ? "saved" : "usual"} plan`}>
-                <StaffNowEditor staff={estimate.staff} profile={profile} now={data.now} disabled={demoEnabled}
+                note={`People now at ${stationOrder} (counter: ${counterSplit(estimate.staff.serving, profile)}), using ${STAFFING_LABEL[estimate.staffSource]}`}>
+                <StaffNowEditor key={config.mode} staff={estimate.staff} profile={profile} mode={config.mode} now={data.now}
+                  disabled={demoEnabled || connection !== "live" || !data.now}
                   onSaved={() => setRefreshKey((key) => key + 1)} />
               </StatCard>
             </div>
@@ -473,7 +505,7 @@ function AdminDashboard() {
               <div className={styles.surfaceHeading}>
                 <h2 id="today-heading">{!estimate.plan.measured ? "Daily plan" : estimate.plan.isToday ? "Staff needed today" : `Staff needed on ${dayName(estimate.plan.date)}`}</h2>
                 <span>{estimate.plan.measured
-                  ? `About ${estimate.plan.expectedCustomers} customers, from ${estimate.plan.customersFrom} measured day${estimate.plan.customersFrom === 1 ? "" : "s"}; plan in force: ${estimate.plan.source === "auto" ? "automatic" : estimate.plan.source === "manual" ? "saved by hand" : "usual staff"}`
+                  ? `About ${estimate.plan.expectedCustomers} customers from ${estimate.plan.customersFrom} measured day${estimate.plan.customersFrom === 1 ? "" : "s"}. Using ${STAFFING_LABEL[estimate.plan.source]}.`
                   : "Waiting for measurements"}</span>
               </div>
               <div className={styles.analyticsInset + " " + styles.planInset}>
@@ -495,19 +527,29 @@ function AdminDashboard() {
           </>
         )}
 
-        {view === "patterns" && profile && (
-          <section className={styles.analyticsSurface + " " + styles.patternsPanel}>
-            <div className={styles.surfaceHeading}><h2>Entries by hour</h2><span>Past 7 days</span></div>
-            <div className={styles.analyticsInset + " " + styles.heatInset}>
-              <p>Door entries per hour highlight recurring rush periods. The darkest cells are the busiest hours of the week shown.</p>
-              <Heatmap cells={data.heatmap} profile={profile} />
-            </div>
-          </section>
+        {view === "patterns" && profile && config && (
+          <>
+            <section className={styles.analyticsSurface + " " + styles.patternsPanel}>
+              <div className={styles.surfaceHeading}><h2>Entries by hour</h2><span>Past 7 days</span></div>
+              <div className={styles.analyticsInset + " " + styles.heatInset}>
+                <p>Door entries per hour highlight recurring rush periods. The darkest cells are the busiest hours of the week shown.</p>
+                <Heatmap cells={data.heatmap.map(({ day, hour, entries }) => ({ day, hour, value: entries }))} profile={profile} />
+              </div>
+            </section>
+            <OccupancyHistory key={config.mode} mode={config.mode} demo={demoEnabled}
+              renderGrid={(cells) => <Heatmap occupancy profile={profile}
+                cells={cells.map(({ day, hour, peakPeople }) => ({ day, hour, value: peakPeople }))} />} />
+          </>
         )}
 
-        {view === "model" && profile && <ModelView data={data} check={check} />}
+        {view === "model" && profile && <>
+          <ModelView data={data} check={check} stopwatchMode={demoEnabled ? undefined : config?.mode} />
+          <AnalyticalWhatIf profile={profile} now={data.now} />
+        </>}
 
-        {view === "shifts" && config && <ShiftPlanEditor config={config} onConfigChange={setConfig} />}
+        {view === "shifts" && config && <ShiftPlanEditor key={config.mode} config={config} onConfigChange={setConfig} />}
+
+        {view === "kpis" && <DailyKpis key={liveData?.dataSource ?? config?.mode} demo={demoEnabled} />}
 
         {view === "settings" && config && (
           <SettingsView config={config} onConfigChange={setConfig} demoEnabled={demoEnabled} onDemoChange={changeDemo} />
@@ -525,11 +567,12 @@ function AdminDashboard() {
           { id: "patterns", label: "Patterns", icon: CalendarDays },
           { id: "model", label: "Model", icon: Activity },
           { id: "shifts", label: "Shifts", icon: ClipboardList },
+          { id: "kpis", label: "KPIs", icon: ChartNoAxesColumn },
           { id: "settings", label: "Settings", icon: Settings },
         ] as const).map((item) => {
           const Icon = item.icon;
           return (
-            <button key={item.id} type="button" data-active={view === item.id}
+            <button key={item.id} type="button" data-view={item.id} data-active={view === item.id}
               onClick={() => { setView(item.id); window.scrollTo({ top: 0, behavior: "smooth" }); }}
               aria-label={item.label} aria-current={view === item.id ? "page" : undefined}>
               <Icon size={20} aria-hidden="true" /><span>{item.label}</span>

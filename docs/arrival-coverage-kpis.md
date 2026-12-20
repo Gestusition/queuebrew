@@ -1,0 +1,7 @@
+# Arrival coverage and service-level KPIs
+
+Open **Admin → KPIs** and choose a coverage service date. A completed or elapsed forecast window uses configured weekday demand and interval weights. A confirmed window requires a continuous span of healthy physical-door-counter heartbeats across the exact comparison window. Gaps or an older card without this heartbeat yield unknown or partial coverage. Confirmed windows may show zero arrivals. Unavailable windows show no forecast error. Average absolute error and bias (recorded minus forecast) use only matched confirmed windows. Historical calculations use the current planning profile.
+
+The service-level target is at least 90% within five minutes. The daily prediction cards report the share of modeled entrants within five minutes. The physical stopwatch sample is shown separately after the existing service and walking adjustments. The stopwatch cohort should be interpreted with its sample count. Station utilization uses only recorded busy and staffed server-minutes.
+
+The firmware reports healthy calibrated echoes every three seconds and reports a change in health immediately. The bridge starts a new stream after disconnects, health failures or failed observation delivery. The sensor-protected API closes a coverage span at the last successful heartbeat and requires a new span after a ten-second gap. The simulation has no physical coverage. Test the revised firmware and bridge with the actual doorway equipment before making operational coverage claims.

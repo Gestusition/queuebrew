@@ -29,6 +29,15 @@
 .stationRow { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 .taskRow { grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); padding-left: 18px; }
 .shiftRow { grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)) 38px; }
+.field .serviceDate, .primaryButton.confirmActual { min-width: 44px; min-height: 44px; }
+.serviceDate:focus-visible, .confirmActual:focus-visible { outline: 3px solid #1e429f; outline-offset: 2px; }
+.actualNote { margin: 0; color: #4a5566; font-size: 13px; line-height: 1.5; }
+.actualTable { width: 100%; margin: 12px 0; border-collapse: collapse; table-layout: fixed; font-size: 13px; text-align: left; }
+.actualTable th, .actualTable td { padding: 8px 4px; border-bottom: 1px solid #e5e5e5; overflow-wrap: anywhere; }
+.actualTable thead th:first-child { width: 42%; }
+.actualTable th { color: #4a5566; font-weight: 600; }
+.actualTable td { color: #253047; font-variant-numeric: tabular-nums; }
+.actualNote + .actualNote, .confirmActual { margin-top: 12px; }
 .planState { margin: 16px 0; color: #4a5566; font-size: 13px; line-height: 1.5; }
 .saveSpacing { margin-top: 22px; }
 .autoRow { display: flex; align-items: center; gap: 12px; margin: -4px 0 14px; color: #4a5566; font-size: 13px; line-height: 1.45; }
@@ -69,6 +78,34 @@
 .userRow strong { overflow: hidden; color: #30343b; font-size: 13px; font-weight: 600; text-overflow: ellipsis; }
 .userRow small { display: block; color: #5f6b7a; font-size: 11px; font-weight: 400; }
 .addUser { display: grid; grid-template-columns: minmax(0, 1fr) 150px auto; align-items: end; gap: 10px; margin-top: 18px; }
+.surveyForm {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  align-items: end;
+  gap: 14px;
+}
+.surveyForm input, .surveyForm .primaryButton, .surveyLoadError .secondaryButton {
+  min-width: 44px;
+  min-height: 44px;
+}
+.surveyForm .primaryButton { justify-content: center; text-align: center; }
+.surveyForm :is(input, button):focus-visible, .surveyLoadError button:focus-visible {
+  outline: 3px solid #1e429f;
+  outline-offset: 2px;
+}
+.surveyLoadError .secondaryButton { margin-top: 8px; }
+.surveyRoundList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+.surveyRound { min-width: 0; padding: 12px; border: 1px solid #dedede; border-radius: 14px; background: #fff; }
+.surveyRound h3 { margin: 0 0 8px; color: #30343b; font-size: 14px; }
+.surveyRound dl { display: grid; gap: 6px; margin: 0; font-size: 13px; }
+.surveyRound dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 10px; }
+.surveyRound dt { color: #5f6b7a; }
+.surveyRound dd { margin: 0; color: #253047; font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (max-width: 700px) {
   .surface { border-radius: 22px; }
   .inset { padding: 18px 16px; border-radius: 18px; }

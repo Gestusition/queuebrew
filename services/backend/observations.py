@@ -16,10 +16,10 @@ from auth import require_sensor, require_user
 from cafeteria import get_profile
 from config import HISTORY_DAYS
 from database import as_utc, connection
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from model import current_estimate
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 from ratelimit import HEAVY_READ, by_user
 from shifts import day_start
 
@@ -34,11 +34,15 @@ class ObservationInput(BaseModel):
     arrivals: int = Field(default=0, ge=0, le=MAX_CROSSINGS, strict=True)
     departures: int = Field(default=0, ge=0, le=MAX_CROSSINGS, strict=True)
     eventId: UUID | None = None
+    capturedAt: AwareDatetime | None = None
+    streamId: UUID | None = None
 
     @model_validator(mode="after")
     def not_empty(self):
         if self.arrivals == 0 and self.departures == 0:
             raise ValueError("Empty observation")
+        if self.streamId is not None and (self.capturedAt is None or self.eventId is None):
+            raise ValueError("A counter stream requires a timestamp and event ID")
         return self
 
 
@@ -69,6 +73,7 @@ class SimulatedEntries(BaseModel):
     model_config = ConfigDict(extra="forbid")
     eventId: UUID
     entries: list[SimulatedEntry] = Field(min_length=1, max_length=MAX_SIMULATION_BATCH)
+    simulationEpoch: int | None = Field(default=None, ge=0, strict=True)
 
 
 @router.get("/api/dashboard", dependencies=[Depends(limit_heavy_read)])
@@ -112,17 +117,25 @@ def dashboard(_: dict = Depends(require_user)):
 @router.post("/api/observations", dependencies=[Depends(require_sensor)])
 def add_observation(payload: ObservationInput):
     # The real counter keeps wall time, also while the apps show the simulation.
+    received = clock.real_now()
+    captured = payload.capturedAt
+    if captured and (payload.eventId is None or not received - timedelta(minutes=5) <= captured <= received):
+        raise HTTPException(400, "Capture timestamp must precede receipt by at most five minutes and have an event ID")
     with connection() as db:
         inserted = db.execute(
-            """INSERT INTO observations (recorded_at, arrivals, departures, event_id, source)
-               VALUES (?, ?, ?, ?, 'sensor')
+            """INSERT INTO observations (recorded_at, arrivals, departures, event_id, source, captured_at, available_at,
+                counter_stream_id)
+               VALUES (?, ?, ?, ?, 'sensor', ?, ?, ?)
                ON CONFLICT(event_id) WHERE event_id IS NOT NULL DO NOTHING
                RETURNING id""",
             (
-                clock.iso(clock.real_now()),
+                clock.iso(received),
                 payload.arrivals,
                 payload.departures,
                 str(payload.eventId) if payload.eventId else None,
+                clock.iso(captured) if captured else None,
+                clock.iso(received),
+                str(payload.streamId) if payload.streamId else None,
             ),
         ).fetchone()
     if inserted is None:
@@ -136,14 +149,25 @@ def add_observation(payload: ObservationInput):
 )
 def add_simulated_entries(batch: SimulatedEntries):
     # Not rate limited: the virtual circuit posts one batch per poll however fast the clock runs.
+    available, current_epoch = simulation.clock_and_epoch()
+    if batch.simulationEpoch is not None and batch.simulationEpoch != current_epoch:
+        raise HTTPException(409, "Simulation clock changed. Fetch a current clock before sending observations.")
     inserted = 0
     with connection() as db:
         for index, item in enumerate(batch.entries):
             cursor = db.execute(
-                """INSERT INTO observations (recorded_at, arrivals, departures, event_id, source)
-                   VALUES (?, ?, ?, ?, 'simulation')
+                """INSERT INTO observations
+                   (recorded_at, arrivals, departures, event_id, source, available_at, simulation_epoch)
+                   VALUES (?, ?, ?, ?, 'simulation', ?, ?)
                    ON CONFLICT(event_id) WHERE event_id IS NOT NULL DO NOTHING""",
-                (clock.iso(item.recordedAt), item.arrivals, item.departures, f"{batch.eventId}:{index}"),
+                (
+                    clock.iso(item.recordedAt),
+                    item.arrivals,
+                    item.departures,
+                    f"{batch.eventId}:{index}",
+                    clock.iso(max(available, item.recordedAt)),
+                    current_epoch,
+                ),
             )
             inserted += cursor.rowcount
     if inserted == 0:

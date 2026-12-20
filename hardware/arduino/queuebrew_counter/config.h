@@ -59,3 +59,7 @@ const unsigned long WIDER_BASELINE_AFTER_MS = 2000;
 // text for calibration in the Serial Monitor. The bridge ignores these lines,
 // so keep it false for normal use.
 const bool DEBUG_EVENTS = false;
+
+// Report health separately from directional counts.
+const unsigned long COVERAGE_HEARTBEAT_MS = 3000;
+const unsigned long COVERAGE_ECHO_MAX_AGE_MS = 1000;

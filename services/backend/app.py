@@ -2,11 +2,22 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
+import analytical
+import arena_evaluation
+import arrival_kpis
 import clock
+import counter_coverage
 import datamode
+import historical_replay
+import kpis
 import model
+import notifications
+import occupancy
+import shift_comparison
 import simulation
 import staffing
+import station_work
+import stopwatch
 import wait_model
 from auth import ensure_bootstrap_admins, limit_admin_write, require_admin
 from auth import router as auth_router
@@ -21,6 +32,7 @@ from observations import limit_heavy_read
 from observations import router as observations_router
 from payments import router as payments_router
 from shifts import router as shifts_router
+from surveys import router as surveys_router
 
 
 class IdleCircuitLogFilter(logging.Filter):
@@ -59,10 +71,13 @@ async def warm_register_check() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     validate_runtime_config()
+    push_enabled = notifications.configured()
     initialize_database()
     ensure_bootstrap_admins()
     await asyncio.to_thread(warm_up_wait_model)
     tasks = [asyncio.create_task(simulation.run_clock()), asyncio.create_task(warm_register_check())]
+    if push_enabled:
+        tasks.append(asyncio.create_task(notifications.run_alerts()))
     try:
         yield
     finally:
@@ -86,10 +101,22 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 app.include_router(auth_router)
+app.include_router(arena_evaluation.router)
 app.include_router(simulation.router)
 app.include_router(observations_router)
 app.include_router(payments_router)
 app.include_router(shifts_router)
+app.include_router(analytical.router)
+app.include_router(surveys_router)
+app.include_router(stopwatch.router)
+app.include_router(kpis.router)
+app.include_router(shift_comparison.router)
+app.include_router(station_work.router)
+app.include_router(counter_coverage.router)
+app.include_router(arrival_kpis.router)
+app.include_router(historical_replay.router)
+app.include_router(notifications.router)
+app.include_router(occupancy.router)
 
 
 @app.exception_handler(HTTPException)

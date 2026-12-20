@@ -21,7 +21,7 @@ import itertools
 import random
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -82,6 +82,12 @@ class VirtualCircuit:
         # Register payment and door exit times not yet taken by the bridge.
         self.payments: list[datetime] = []
         self.exits: list[datetime] = []
+        self.occupancy_hours: list[dict] = []
+        self.occupancy_start: datetime | None = None
+        self.occupancy_end: datetime | None = None
+        self.people_inside = 0
+        self.occupancy_peak = 0
+        self.occupancy_complete = False
         self.apply_profile(profile)
 
     def apply_profile(self, profile: dict) -> None:
@@ -216,10 +222,46 @@ class VirtualCircuit:
             step.busy = 0
             step.queue.clear()
         self.clock = start
+        self.people_inside = 0
+        self.occupancy_peak = 0
+        self.occupancy_hours.clear()
+        local = start.astimezone(self.zone)
+        opening = datetime.combine(local.date(), time.fromisoformat(self.profile["openTime"]), self.zone)
+        self.occupancy_start = max(opening, local.replace(minute=0, second=0, microsecond=0))
+        self.occupancy_complete = local <= self.occupancy_start
+        self.set_occupancy_end()
         self.set_plan([])
         arrival = self.next_arrival(start)
         if arrival is not None:
             self.schedule(arrival, "arrival")
+
+    def set_occupancy_end(self) -> None:
+        start = self.occupancy_start
+        if start is None:
+            return
+        closing = datetime.combine(start.date(), time.fromisoformat(self.profile["closeTime"]), self.zone)
+        following_hour = start.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        self.occupancy_end = min(closing, following_hour) if start < closing else None
+
+    def advance_occupancy_hours(self, until: datetime) -> None:
+        while self.occupancy_end is not None and self.occupancy_end <= until:
+            start = self.occupancy_start
+            if self.occupancy_complete and start is not None and start.timestamp() < self.occupancy_end.timestamp():
+                self.occupancy_hours.append(
+                    {
+                        "start": start.isoformat(),
+                        "through": self.occupancy_end.isoformat(),
+                        "peakPeople": self.occupancy_peak,
+                    }
+                )
+            self.occupancy_start = self.occupancy_end
+            self.occupancy_complete = True
+            self.occupancy_peak = self.people_inside
+            self.set_occupancy_end()
+
+    def take_occupancy_hours(self) -> list[dict]:
+        hours, self.occupancy_hours = self.occupancy_hours, []
+        return hours
 
     def sample(self, mean: float, sd: float) -> float:
         if sd <= 0:
@@ -258,7 +300,10 @@ class VirtualCircuit:
         entries: list[datetime] = []
         while self.events and self.events[0][0] <= until:
             moment, _, kind, customer_id, index = heapq.heappop(self.events)
+            self.advance_occupancy_hours(moment)
             if kind == "arrival":
+                self.people_inside += 1
+                self.occupancy_peak = max(self.occupancy_peak, self.people_inside)
                 customer_id = next(self.sequence)
                 self.in_line.add(customer_id)
                 entries += self.sensor(moment)
@@ -274,6 +319,7 @@ class VirtualCircuit:
             elif kind == "walk":
                 self.enter_station(moment, 0, customer_id)
             elif kind == "exit":
+                self.people_inside -= 1
                 self.exits.append(moment)
             elif kind == "shift":
                 self.restaff(moment)
@@ -290,6 +336,7 @@ class VirtualCircuit:
                     # Customers leave through the door after eating; exits are door counts only.
                     eat_seconds = max(300.0, self.exit_random.gammavariate(16.0, 75.0))
                     self.schedule(moment + timedelta(seconds=eat_seconds), "exit", customer_id)
+        self.advance_occupancy_hours(until)
         self.clock = max(self.clock or until, until)
         return entries
 

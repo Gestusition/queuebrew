@@ -51,6 +51,12 @@ SESSION_DAYS = env_int("SESSION_DAYS", 7, 1, 90)
 # Per-minute request limits for sign-in and user actions; see ratelimit.py for the scopes.
 RATE_LIMIT_ENABLED = env_flag("RATE_LIMIT_ENABLED", True)
 
+VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "").strip()
+VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "").strip()
+VAPID_SUBJECT = os.getenv("VAPID_SUBJECT", "").strip()
+PUSH_POLL_SECONDS = env_int("PUSH_POLL_SECONDS", 30, 5, 300)
+PUSH_COOLDOWN_MINUTES = env_int("PUSH_COOLDOWN_MINUTES", 15, 1, 1440)
+
 
 def validate_runtime_config() -> None:
     if APP_ENV != "production":

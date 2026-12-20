@@ -49,6 +49,18 @@ def mean_line_wait(entries: list[datetime], payments: list[datetime]) -> float:
 
 
 class VirtualCircuitTest(unittest.TestCase):
+    def test_occupancy_uses_actual_people_and_excludes_an_incomplete_hour(self):
+        profile = {**PROFILE, "sensorMissRate": 1, "sensorDoubleCountRate": 0}
+        circuit = VirtualCircuit(profile, seed=1)
+        circuit.reset(MONDAY_OPEN + timedelta(minutes=5))
+        end_of_partial_hour = MONDAY_OPEN + timedelta(minutes=30)
+        self.assertEqual(circuit.advance(end_of_partial_hour), [])
+        self.assertEqual(circuit.take_occupancy_hours(), [])
+        self.assertEqual(circuit.advance(end_of_partial_hour + timedelta(hours=1)), [])
+        [hour] = circuit.take_occupancy_hours()
+        self.assertEqual(hour["start"], end_of_partial_hour.astimezone(circuit.zone).isoformat())
+        self.assertGreater(hour["peakPeople"], 0)
+
     def test_a_monday_matches_the_profile_demand_and_everyone_pays(self):
         circuit, entries = run_day(quiet_sensors(PROFILE), plan=PLAN_S4)
         # Monday expects 500 customers; a Poisson day stays well within +/-15%.
@@ -143,10 +155,11 @@ class SimulationBridgeTest(unittest.TestCase):
         stop = Event()
         posted = []
         paid = []
+        occupancy = []
         responses = iter([
             {"profile": quiet_sensors(PROFILE)},
-            {"clock": MONDAY_OPEN.isoformat(), "epoch": 0, "speed": 60, "localClock": "2026-11-16T11:00", "shiftPlan": []},
-            {"clock": clock.isoformat(), "epoch": 0, "speed": 60, "localClock": "2026-11-16T12:00", "shiftPlan": PLAN_S4},
+            {"clock": MONDAY_OPEN.isoformat(), "epoch": 7, "speed": 60, "localClock": "2026-11-16T11:00", "shiftPlan": []},
+            {"clock": clock.isoformat(), "epoch": 7, "speed": 60, "localClock": "2026-11-16T12:00", "shiftPlan": PLAN_S4},
         ])
 
         def fake_fetch(_path):
@@ -154,16 +167,18 @@ class SimulationBridgeTest(unittest.TestCase):
                 return next(responses)
             except StopIteration:
                 stop.set()
-                return {"clock": clock.isoformat(), "epoch": 0, "speed": 60, "localClock": "", "shiftPlan": PLAN_S4}
+                return {"clock": clock.isoformat(), "epoch": 7, "speed": 60, "localClock": "", "shiftPlan": PLAN_S4}
 
         with patch.object(bridge, "fetch_json", side_effect=fake_fetch), \
                 patch.object(bridge, "post_entries", side_effect=posted.append), \
                 patch.object(bridge, "post_payments", side_effect=paid.append), \
+                patch.object(bridge, "post_occupancy", side_effect=occupancy.append), \
                 patch("builtins.print"):
             bridge.run_simulation(stop, poll_seconds=0)
         self.assertEqual(len(posted), 1)
         batch = posted[0]
-        self.assertEqual(set(batch), {"eventId", "entries"})
+        self.assertEqual(set(batch), {"eventId", "entries", "simulationEpoch"})
+        self.assertEqual(batch["simulationEpoch"], 7)
         self.assertGreater(len(batch["entries"]), 50)
         self.assertTrue(
             all(item["arrivals"] == 1 or (item["arrivals"] == 0 and item.get("departures") == 1) for item in batch["entries"])
@@ -183,6 +198,8 @@ class SimulationBridgeTest(unittest.TestCase):
         paid_times = [datetime.fromisoformat(item["paidAt"]) for item in payments["payments"]]
         self.assertEqual(paid_times, sorted(paid_times))
         self.assertLessEqual(paid_times[-1], clock)
+        self.assertEqual(occupancy[0]["simulationEpoch"], 7)
+        self.assertGreater(occupancy[0]["hours"][0]["peakPeople"], 0)
 
 
 class SimulationStartupTest(unittest.TestCase):
@@ -215,7 +232,7 @@ class SimulationStartupTest(unittest.TestCase):
                 stop.set()
                 return {"clock": clock.isoformat(), "epoch": 0, "speed": 60, "localClock": "", "shiftPlan": []}
 
-        with patch.object(bridge, "fetch_json", side_effect=fake_fetch),                 patch.object(bridge, "post_entries", side_effect=posted.append),                 patch.object(bridge, "post_payments"),                 patch("builtins.print", side_effect=lambda *args, **_: printed.append(" ".join(map(str, args)))),                 patch.object(stop, "wait", return_value=False):
+        with patch.object(bridge, "fetch_json", side_effect=fake_fetch),                 patch.object(bridge, "post_entries", side_effect=posted.append),                 patch.object(bridge, "post_payments"),                 patch.object(bridge, "post_occupancy"),                 patch("builtins.print", side_effect=lambda *args, **_: printed.append(" ".join(map(str, args)))),                 patch.object(stop, "wait", return_value=False):
             bridge.run_simulation(stop, poll_seconds=0)
         self.assertTrue(any("Waiting for the API to finish starting" in line for line in printed))
         self.assertEqual(len(posted), 1, "the circuit runs once the current profile arrives")

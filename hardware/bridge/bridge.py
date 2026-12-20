@@ -29,7 +29,7 @@ VENDOR_IDS = {0x2341, 0x2A03, 0x1A86, 0x0403} | {
 
 
 def send_event(event: dict) -> None:
-    if set(event) != {"arrivals", "departures", "eventId"}:
+    if set(event) - {"capturedAt", "streamId"} != {"arrivals", "departures", "eventId"}:
         raise ValueError("Unexpected sensor event fields")
     arrivals, departures = event["arrivals"], event["departures"]
     if (
@@ -63,8 +63,16 @@ def post_observation(body: dict) -> None:
     post_json("/api/observations", body)
 
 
+def post_heartbeat(stream_id: str) -> None:
+    post_json("/api/observations/heartbeat", {"streamId": stream_id})
+
+
 def post_entries(body: dict) -> None:
     post_json("/api/simulation/observations", body)
+
+
+def post_occupancy(body: dict) -> None:
+    post_json("/api/simulation/occupancy", body)
 
 
 def post_payments(body: dict) -> None:
@@ -123,6 +131,7 @@ def main(stop: Event | None = None) -> None:
             with serial.Serial(port, BAUD, timeout=2) as device:
                 announce(f"Card connected on {port}. Sensor bridge -> {API_URL}")
                 warned_foreign_output = False
+                stream_id = str(uuid.uuid4())
                 while not stop.is_set():
                     raw = device.readline().decode("utf-8", errors="replace").strip()
                     if not raw:
@@ -139,7 +148,17 @@ def main(stop: Event | None = None) -> None:
                         continue
                     try:
                         event = json.loads(raw)
+                        if not isinstance(event, dict):
+                            raise ValueError("Expected a counter object")
+                        if set(event) == {"heartbeat"} and type(event["heartbeat"]) is bool:
+                            if event["heartbeat"]:
+                                post_heartbeat(stream_id)
+                            else:
+                                stream_id = str(uuid.uuid4())
+                            continue
                         event["eventId"] = str(uuid.uuid4())
+                        event["capturedAt"] = datetime.now(UTC).isoformat()
+                        event["streamId"] = stream_id
                         for attempt in range(5):
                             try:
                                 send_event(event)
@@ -150,6 +169,7 @@ def main(stop: Event | None = None) -> None:
                                     raise
                                 time.sleep(0.5 * (attempt + 1))
                     except (ValueError, json.JSONDecodeError, RuntimeError, *NETWORK_ERRORS) as error:
+                        stream_id = str(uuid.uuid4())
                         print(f"Skipped event: {error}", flush=True)
         except serial.SerialException:
             if any(item.device.lower() == port.lower() for item in list_ports.comports()):
@@ -235,7 +255,7 @@ def run_simulation(stop: Event | None = None, poll_seconds: float = 0.5) -> None
                 key=lambda item: item["recordedAt"],
             )
             last_time = crossings[-1]["recordedAt"][11:19]
-            batch = {"eventId": str(uuid.uuid4()), "entries": crossings}
+            batch = {"eventId": str(uuid.uuid4()), "entries": crossings, "simulationEpoch": epoch}
             deliver(batch, f"{len(entries)} entries, {len(exits)} exits up to {last_time} UTC", post_entries)
         payments = circuit.take_payments()
         if payments:
@@ -245,6 +265,9 @@ def run_simulation(stop: Event | None = None, poll_seconds: float = 0.5) -> None
                 "payments": [{"paidAt": moment.isoformat(), "partySize": 1} for moment in payments],
             }
             deliver(batch, f"{len(payments)} payment(s)", post_payments)
+        hours = circuit.take_occupancy_hours()
+        if hours:
+            deliver({"simulationEpoch": epoch, "hours": hours}, "simulated occupancy", post_occupancy)
         stop.wait(poll_seconds)
 
 

@@ -109,6 +109,12 @@ def persist_now() -> None:
         _persist(_state_locked())
 
 
+def clock_and_epoch() -> tuple[datetime, int]:
+    with _lock:
+        state = _state_locked()
+        return _clock_of(state), state["epoch"]
+
+
 def now() -> datetime:
     with _lock:
         return _clock_of(_state_locked())

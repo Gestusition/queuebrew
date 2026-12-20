@@ -41,7 +41,7 @@ Every app requires a Google sign-in. Hardware is needed for live door entries, b
 - **Data and prediction:** SQLite, NumPy, and scikit-learn (fluid queue estimate corrected by gradient boosting)
 - **Sensor hardware:** Arduino Nano firmware with HC-SR04 sensors; Python serial bridge using pySerial
 - **Simulation:** discrete-event virtual circuit in the bridge
-- **Alerts:** in-app long wait alerts on the staff console and admin dashboard
+- **Alerts:** in-app long wait alerts and optional browser push for signed-in staff and admins
 - **Development and deployment:** Bun 1.4.2 and Docker Compose
 
 ## Run locally
@@ -167,6 +167,16 @@ With automatic staffing on (the default), today and later dates get an automatic
 
 An automatic plan is stored for its date, so it does not change during the day. Saving a plan by hand replaces it for that date; **Use automatic plan** goes back. Saving the cafeteria profile, including turning automatic staffing off or on, drops the automatic plans from today on so they follow the new values. With automatic staffing off, a date without a saved plan uses the usual staff, and the page offers to copy the latest plan saved by hand. The wait estimate and, in simulation mode, the virtual circuit read the plan of the current day; live and simulation plans are kept apart. The model was simulated with extra staff only between 12:00 and 13:00 and at most two people on each step, so other plans still get an estimate but with a range warning. The IE's recommended plan S4 is three rows: serving counter 4 from 12:00 to 12:30, serving counter 3 from 12:30 to 13:00, and payment 2 from 12:00 to 12:30. Keep the plan up to date: if staff leave early or arrive late and the plan is not changed, the estimate is wrong in the same direction.
 
+## Browser alerts and historical occupancy
+
+Staff can opt in under **Today at the register**. Admins can opt in under **Browser alerts** in Settings. The same manifest and app icon are used when installing each app. Enable the browser's notification permission from that app origin. Use HTTPS or localhost for Web Push. Plain HTTP on a LAN IP can still use the register and admin tools.
+
+Generate the VAPID settings with `python services/backend/vapid_keys.py <new-private-file-outside-the-repository> mailto:operator@example.com` in the backend Python environment. Copy the three settings into the ignored `.env` or `.env.production`. Keep the private key server-side and preserve the pair between deployments. Leave all three blank to disable push. `PUSH_POLL_SECONDS` defaults to 30 and `PUSH_COOLDOWN_MINUTES` defaults to 15.
+
+The API sends a browser alert when the live model meets the profile's long-wait threshold during service and door entries were recorded in the last 15 minutes. It claims one delivery per high-wait episode and suppresses repeated episodes inside the cooldown. Simulation and browser demo data cannot trigger delivery. A subscription belongs to the signed-in browser session and becomes ineligible at sign-out, expiry, or removal of the staff role. Users can also unsubscribe from the app. The sender removes subscriptions rejected as gone and uses the browser's push service with a short message lifetime. The same-origin worker shows the notification and focuses or opens the app. Wait estimates, sensor measurements, and register payments use their existing data paths.
+
+In **Patterns** in Admin, the existing arrivals grid counts door entries and the occupancy grid reports peak people inside per completed service hour. The opening and closing hours cover the part of the hour during service. To establish the live baseline, check that the room and doorway are empty, confirm it while the counter sends healthy heartbeats, and keep the counter and bridge connected. Reconfirm after a disconnect or health gap. An unverified baseline, incomplete hour, inconsistent crossings, or missing coverage yields `?`. A covered empty hour shows `0`. Live timestamps come from the directional crossing records tagged by the bridge. The virtual circuit supplies peaks from its simulated people-inside state, before sensor noise is applied, for complete hours in that run. Historical days use the latest recorded run for that date, and the current simulation day uses its active epoch. Missing simulated hours remain unavailable. The occupancy grids and alert settings do not change the wait calculation.
+
 ## Production run
 
 Copy `.env.production.example` to `.env.production`. Set Google clients, `ADMIN_EMAILS`, `PUBLIC_ORIGINS`, and a random `SENSOR_TOKEN`. Start and stop with:
@@ -176,7 +186,7 @@ bun run start:prod
 bun run stop:prod
 ```
 
-The production project builds the two apps and stores data in `data-production/`. All ports bind to `127.0.0.1`; an HTTPS reverse proxy must publish the two app origins (for example `staff.` and `admin.` hosts) and forward each to its port. The API needs no public origin because every app proxies `/api/*` to it; the bridge reaches it locally or through your own secure tunnel. These commands do not provision DNS, TLS, or a server. Back up SQLite with its backup API or `VACUUM INTO` while running.
+The production project builds the two apps and stores data in `data-production/`. All ports bind to `127.0.0.1`; an HTTPS reverse proxy must publish the two app origins (for example `staff.` and `admin.` hosts) and forward each to its port. The API needs no public origin because every app proxies `/api/*` to it; the bridge reaches it locally or through your own secure tunnel. These commands do not provision DNS, TLS, or a server. Back up SQLite with its backup API or `VACUUM INTO` while running. See [integration compatibility](docs/integration-compatibility.md) for deploying with an older database and checking firmware wiring.
 
 ## Live data flow
 
@@ -215,6 +225,14 @@ Open [Swagger UI](http://localhost:8080/docs) on the local API for schemas. Brow
 | `GET /api/admin/users`, `POST /api/admin/users` | List people and set roles | Admin |
 
 `/api/` errors are plain text: `400` invalid input, `401` sign-in or sensor token required, `403` role too low, `409` conflicting transition or mode, `503` missing configuration.
+
+## Staff usability survey
+
+Create a round in **Admin → Settings → Staff usability survey**. Both dates are inclusive in the cafeteria timezone, and rounds in the same mode cannot overlap. Staff can answer once per round before opening or at or after closing. **Later** dismisses the invitation for the remainder of the cafeteria day in the current browser. A different browser has its own dismissal state.
+
+Live and simulation rounds are separate. Admin Settings reports the count and mean SUS score on a 0–100 scale. An unanswered round has no score. The API does not return individual answers, scores, or identities. An aggregate for a very small group can still reveal information about that group.
+
+The questionnaire uses Demirkol and Şeneler (2018), [SUS-TR Table A.2](https://dergipark.org.tr/tr/download/article-file/570831#page=16), pp. 252–253, DOI `10.29217/uujss.495`.
 
 ## Wait model
 

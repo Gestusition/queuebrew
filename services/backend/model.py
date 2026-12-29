@@ -24,10 +24,11 @@ from overview import plan_overview
 from payments import matched_waits
 from shifts import day_start, staff_now
 from staffing import resolved_plan
-from wait_model import CLOSE_MINUTE, OPEN_MINUTE, ModelLoadError
+from wait_model import ModelLoadError, Window
 
-CLOSED_MESSAGE = "Estimates cover 11:30 to 15:00, the service hours the model was trained on."
-NO_RATIO = "Pace calibration starts once an earlier service day has at least 20 Payment done presses."
+CLOSED_MESSAGE = "Estimates cover the service hours in Settings, {open} to {close}."
+FIRST_DAY = "First day: the pace comes from the time between Payment done presses while the line is busy."
+NO_BUSY = "Pace calibration starts after 20 Payment done presses today, once the line has been busy for a while."
 NO_FIT = "Pace calibration needs 20 Payment done presses today, the latest within the last 10 minutes."
 REFIT_MINUTES = 15
 
@@ -97,12 +98,19 @@ def ratio_before(totals: dict[date, tuple[int, int]], day: date) -> float | None
     return pace.pay_ratio([value for earlier, value in totals.items() if earlier < day])
 
 
+def fit_pace(minutes, paid_minutes, sched, means, now_minute, ratio, window, walk_minutes) -> float | None:
+    """Pace from today's payment totals, or from the rhythm of the presses while no pay ratio is known."""
+    if ratio is None:
+        return pace.fit_rhythm(minutes, paid_minutes, sched, means, now_minute, window, walk_minutes)
+    return pace.fit(minutes, paid_minutes, sched, means, now_minute, ratio, window, walk_minutes)
+
+
 def todays_pace(key: tuple, fit_args: tuple) -> float | None:
     """Pace factor for today, refitted at most every two minutes or when new data arrives."""
     with _lock:
         if key in _pace_cache:
             return _pace_cache[key]
-    factor = pace.fit(*fit_args)
+    factor = fit_pace(*fit_args)
     with _lock:
         if len(_pace_cache) > 32:
             _pace_cache.clear()
@@ -129,7 +137,8 @@ def estimate_now(now: datetime | None) -> tuple[dict, dict]:
     minutes = [local_minutes(moment, zone) for moment in entries]
     paid_minutes = [local_minutes(moment, zone) for moment in paid]
     now_minute = local_minutes(now, zone)
-    sched = wait_model.schedule(rows, profile.usual_staff(), profile.service_seconds())
+    window = wait_model.service_window(profile)
+    sched = wait_model.schedule(rows, profile.usual_staff(), profile.service_seconds(), window)
     result = {
         "status": "ready",
         "message": None,
@@ -143,6 +152,7 @@ def estimate_now(now: datetime | None) -> tuple[dict, dict]:
         "waitAlertMinutes": profile.waitAlertMinutes,
         "longWait": False,
         "method": "model",
+        "basis": "learned" if window.learned else "fluid",
         "paceFactor": None,
         "payRatio": None,
         "paceNote": None,
@@ -159,27 +169,25 @@ def estimate_now(now: datetime | None) -> tuple[dict, dict]:
         "entry_minutes": minutes,
         "now_minute": now_minute,
     }
-    if not OPEN_MINUTE <= now_minute < CLOSE_MINUTE:
-        return {**result, "status": "closed", "message": CLOSED_MESSAGE}, context
+    if not window.contains(now_minute):
+        message = CLOSED_MESSAGE.format(open=profile.openTime, close=profile.closeTime)
+        return {**result, "status": "closed", "message": message}, context
     means = profile.service_seconds()
     ratio = ratio_before(daily_totals(mode, zone, today), today)
-    if ratio is None:
-        result["paceNote"] = NO_RATIO
+    walk = profile.walkSeconds / 60
+    key = (mode, today, len(minutes), len(paid_minutes), str(rows), tuple(means), str(profile.usual_staff()), walk)
+    factor = todays_pace(
+        (*key, window, None if ratio is None else round(ratio, 3), int(now_minute // 2)),
+        (minutes, paid_minutes, sched, means, now_minute, ratio, window, walk),
+    )
+    result["payRatio"] = None if ratio is None else round(ratio, 3)
+    if factor is None:
+        result["paceNote"] = NO_BUSY if ratio is None else NO_FIT
     else:
-        walk = profile.walkSeconds / 60
-        key = (mode, today, len(minutes), len(paid_minutes), str(rows), tuple(means), str(profile.usual_staff()), walk)
-        factor = todays_pace(
-            (*key, round(ratio, 3), int(now_minute // 2)),
-            (minutes, paid_minutes, sched, means, now_minute, ratio, walk),
-        )
-        result["payRatio"] = round(ratio, 3)
-        if factor is None:
-            result["paceNote"] = NO_FIT
-        else:
-            result.update(method="calibrated", paceFactor=factor)
-            means = [seconds / factor for seconds in means]
+        result.update(method="calibrated", paceFactor=factor, paceNote=FIRST_DAY if ratio is None else None)
+        means = [seconds / factor for seconds in means]
     try:
-        estimate = wait_model.estimate(now_minute, minutes, sched, means)
+        estimate = wait_model.estimate(now_minute, minutes, sched, means, window)
     except ModelLoadError as error:
         return {**result, "status": "unavailable", "message": str(error)}, context
     # Door to register for someone entering now: the walk to the line, queueing, and service at today's pace.
@@ -199,22 +207,23 @@ def day_estimates(
     sched: dict,
     means: list[float],
     ratio: float | None,
+    window: Window,
     walk_minutes: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Model and pace-calibrated estimates for every entry of one day, refitted every 15 minutes."""
-    plain = wait_model.estimates_for_entries(minutes, sched, means)
+    plain = wait_model.estimates_for_entries(minutes, sched, means, window)
     calibrated = plain.copy()
-    if ratio is None or not len(plain):
+    if not len(plain):
         return plain, calibrated
     entries = np.asarray(minutes)
-    for block in range(OPEN_MINUTE, CLOSE_MINUTE, REFIT_MINUTES):
+    for block in range(window.open, window.close, REFIT_MINUTES):
         selected = (entries >= block) & (entries < block + REFIT_MINUTES)
         if not selected.any():
             continue
-        factor = pace.fit(minutes, paid_minutes, sched, means, block, ratio, walk_minutes)
+        factor = fit_pace(minutes, paid_minutes, sched, means, block, ratio, window, walk_minutes)
         if factor is not None and factor != 1.0:
             scaled = [seconds / factor for seconds in means]
-            calibrated[selected] = wait_model.estimates_for_entries(minutes, sched, scaled)[selected]
+            calibrated[selected] = wait_model.estimates_for_entries(minutes, sched, scaled, window)[selected]
     return plain, calibrated
 
 
@@ -252,6 +261,7 @@ def field_check() -> dict:
     now = clock.now()
     today = now.astimezone(zone).date()
     means = profile.service_seconds()
+    window = wait_model.service_window(profile)
     usual = profile.usual_staff()
     service_minutes = sum(means) / 60
     walk_minutes = profile.walkSeconds / 60
@@ -269,12 +279,19 @@ def field_check() -> dict:
         minutes = [local_minutes(moment, zone) for moment in entries]
         paid_minutes = [local_minutes(moment, zone) for moment in paid]
         ratio = ratio_before(totals, day)
-        key = (mode, day, len(minutes), len(paid_minutes), str(rows), tuple(means), str(usual), ratio, walk_minutes)
+        inputs = (len(minutes), len(paid_minutes), str(rows), tuple(means), str(usual), ratio, walk_minutes)
+        key = (mode, day, window, *inputs)
         with _lock:
             cached = _day_cache.get(key)
         try:
             plain, calibrated = cached or day_estimates(
-                minutes, paid_minutes, wait_model.schedule(rows, usual, means), means, ratio, walk_minutes
+                minutes,
+                paid_minutes,
+                wait_model.schedule(rows, usual, means, window),
+                means,
+                ratio,
+                window,
+                walk_minutes,
             )
         except ModelLoadError as error:
             model_error = str(error)
@@ -284,12 +301,12 @@ def field_check() -> dict:
             with _lock:
                 _day_cache[key] = (plain, calibrated)
         for index, wait in matches:
-            if OPEN_MINUTE <= minutes[index] < CLOSE_MINUTE:
+            if window.contains(minutes[index]):
                 # Door to press includes the walk to the line and service; neither is queueing.
                 measured = max(0.0, wait - service_minutes - walk_minutes)
                 rows_out.append((minutes[index], float(plain[index]), float(calibrated[index]), measured))
     half_hours = []
-    for start in range(OPEN_MINUTE, CLOSE_MINUTE, 30):
+    for start in range(window.open, window.close, 30):
         selected = [row[1:] for row in rows_out if start <= row[0] < start + 30]
         if selected:
             half_hours.append({"start": f"{start // 60:02d}:{start % 60:02d}", **summary(selected)})

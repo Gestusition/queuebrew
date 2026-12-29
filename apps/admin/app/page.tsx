@@ -45,6 +45,7 @@ const EMPTY_ESTIMATE: Estimate = {
   waitAlertMinutes: 0,
   longWait: false,
   method: "model",
+  basis: "learned",
   paceFactor: null,
   payRatio: null,
   paceNote: null,
@@ -265,10 +266,19 @@ function Heatmap({ cells, profile }: { cells: HeatCell[]; profile: CafeteriaProf
   );
 }
 
+function SimpleEstimateNotice() {
+  return (
+    <div className={styles.previewNotice} role="note">
+      <strong>Simple estimate.</strong> These service hours are longer than the days the model was trained on, so the wait is a basic queue calculation.
+    </div>
+  );
+}
+
 function EstimateNotes({ estimate }: { estimate: Estimate }) {
   if (estimate.status !== "ready") {
     return estimate.message ? <p className={styles.emptyHint}>{estimate.message}</p> : null;
   }
+  if (estimate.basis === "fluid") return <SimpleEstimateNotice />;
   if (!estimate.outOfRange.length) return null;
   return (
     <div className={styles.previewNotice} role="note">
@@ -277,7 +287,7 @@ function EstimateNotes({ estimate }: { estimate: Estimate }) {
   );
 }
 
-function ModelView({ data, check }: { data: Dashboard; check: ModelCheck | null }) {
+function ModelView({ data, check, hours }: { data: Dashboard; check: ModelCheck | null; hours: string }) {
   const estimate = data.estimate;
   const overall = check?.overall;
   return (
@@ -326,7 +336,7 @@ function ModelView({ data, check }: { data: Dashboard; check: ModelCheck | null 
               </table>
             </div>
           ) : (
-            <p className={styles.planWaiting}>Payments matched to door entries between 11:30 and 15:00 appear here.</p>
+            <p className={styles.planWaiting}>Payments matched to door entries between {hours} appear here.</p>
           )}
         </div>
       </section>
@@ -505,7 +515,7 @@ function AdminDashboard() {
           </section>
         )}
 
-        {view === "model" && profile && <ModelView data={data} check={check} />}
+        {view === "model" && profile && <ModelView data={data} check={check} hours={`${profile.openTime} and ${profile.closeTime}`} />}
 
         {view === "shifts" && config && <ShiftPlanEditor config={config} onConfigChange={setConfig} />}
 

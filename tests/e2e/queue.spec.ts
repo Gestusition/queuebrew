@@ -753,6 +753,58 @@ test.describe.serial("live cafeteria journey", () => {
     }
   });
 
+  test("estimates follow the service hours in Settings", async ({ browser, request }, testInfo) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+    await signIn(context, ADMIN, "admin");
+    const admin = context.request;
+    const control = async (data: object) => {
+      const response = await admin.post(`${surfaces.admin}/api/simulation`, { data });
+      expect(response.status()).toBe(200);
+      return response.json();
+    };
+    const estimate = async () => (await (await admin.get(`${surfaces.admin}/api/dashboard`)).json()).estimate;
+    const original = (await (await request.get(`${apiURL}/api/config`)).json()).stored;
+    const saveHours = async (openTime: string, closeTime: string) => {
+      const response = await admin.post(`${surfaces.admin}/api/admin/config`, { data: { ...original, openTime, closeTime } });
+      expect(response.status()).toBe(200);
+    };
+    try {
+      await saveHours("09:00", "18:00");
+      await control({ enabled: true });
+      let status = await control({ action: "next-day", paused: true, speed: 300 });
+      const local = status.localClock as string;
+      const at = (clock: string) => new Date(`${local.slice(0, 10)}T${clock}${local.slice(-6)}`).getTime();
+      await control({ paused: false });
+      await expect.poll(async () => new Date((await (await admin.get(`${surfaces.admin}/api/simulation`)).json()).clock).getTime(), { timeout: 20_000 })
+        .toBeGreaterThan(at("09:20:00"));
+      status = await control({ paused: true });
+      expect(await estimate(), "09:20 is inside the hours set in Settings").toMatchObject({ status: "ready", basis: "fluid", outOfRange: [] });
+
+      const page = await context.newPage();
+      await page.goto(surfaces.admin);
+      const simple = page.getByRole("note").filter({ hasText: "Simple estimate." });
+      await expect(simple).toBeVisible();
+      await hideDevOverlay(page);
+      await page.screenshot({ path: testInfo.outputPath("dashboard-long-day.png") });
+      await page.getByRole("button", { name: "Model" }).click();
+      await expect(simple).toBeVisible();
+
+      // The same moment before a later service opens (a closed simulated day would jump to the next one).
+      await saveHours("12:00", "15:30");
+      const closed = await estimate();
+      expect(closed).toMatchObject({ status: "closed", waitMinutes: null });
+      expect(closed.message).toContain("12:00 to 15:30");
+      // A 3.5-hour service at another time of day keeps the trained model.
+      await saveHours("08:00", "11:30");
+      expect(await estimate()).toMatchObject({ status: "ready", basis: "learned" });
+    } finally {
+      await saveHours(original.openTime, original.closeTime);
+      await control({ paused: false });
+      await control({ enabled: false });
+      await context.close();
+    }
+  });
+
   test("staff, admin, and sign-in pages fit phone and desktop layouts and pass accessibility checks", async ({ browser }, testInfo) => {
     async function audit(page: Page, label: string) {
       const horizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

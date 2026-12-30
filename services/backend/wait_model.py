@@ -8,23 +8,30 @@ A deterministic fluid model passes the entries through the three stations at
 `staff / mean service time`; gradient boosting trained on the IE simulation corrects that
 estimate. `wait_model.joblib` and the feature definitions come unchanged from the hand-off
 (`docs/wait-model.md`). Its accuracy figures describe agreement with the simulation, not the
-field. The model only covers the simulated service window 11:30 to 15:00.
+field.
+
+Times are counted from the opening time in the cafeteria profile, so the service can move to other
+hours. The training days were 3.5 hours long: a longer service day uses the fluid estimate alone,
+all day, so the estimate never jumps between the two methods.
 """
 
 import warnings
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
 
 import numpy as np
+from cafeteria import Profile, minutes_of
 
 MODEL_PATH = Path(__file__).with_name("wait_model.joblib")
-# The trained service window, in minutes after local midnight. Estimates outside it are refused.
-OPEN_MINUTE, CLOSE_MINUTE = 690, 900
+# Length of the simulated service days (11:30 to 15:00) the model was trained on.
+TRAINED_MINUTES = 210
 STATIONS = ("soup", "main", "payment")
 # Held-out simulated days, gradient boosting, one row per customer (IE outputs/metrics_overall.csv).
 SIMULATION_MAE_MINUTES = 0.503
 FLUID_STEP_MINUTES = 0.1
-FLUID_HORIZON_MINUTES = 300.0
+# How long after closing the fluid queue keeps running, so the last entrants still get out.
+FLUID_OVERRUN_MINUTES = 90.0
 
 _lock = Lock()
 _bundle: dict | None = None
@@ -32,6 +39,31 @@ _bundle: dict | None = None
 
 class ModelLoadError(Exception):
     """The model file is missing, unreadable, or incomplete."""
+
+
+@dataclass(frozen=True)
+class Window:
+    """Service hours in minutes after local midnight. Estimates outside them are refused."""
+
+    open: int
+    close: int
+
+    @property
+    def learned(self) -> bool:
+        """Whether the trained correction covers the whole service day."""
+        return self.close - self.open <= TRAINED_MINUTES
+
+    @property
+    def horizon(self) -> float:
+        # Never shorter than on a training day, so a long line still drains.
+        return max(self.close - self.open, TRAINED_MINUTES) + FLUID_OVERRUN_MINUTES
+
+    def contains(self, minute: float) -> bool:
+        return self.open <= minute < self.close
+
+
+def service_window(profile: Profile) -> Window:
+    return Window(minutes_of(profile.openTime), minutes_of(profile.closeTime))
 
 
 def load_model() -> dict:
@@ -77,8 +109,8 @@ def split_serving(staff: int, soup_seconds: float, main_seconds: float) -> tuple
     return soup, main
 
 
-def schedule(rows: list[dict], usual_staff: dict[str, int], mean_service_seconds: list[float]) -> dict:
-    """Staffing -> {model station index: [(start, end, staff)]} in minutes after 11:30.
+def schedule(rows: list[dict], usual_staff: dict[str, int], mean_service_seconds: list[float], window: Window) -> dict:
+    """Staffing -> {model station index: [(start, end, staff)]} in minutes after opening.
 
     `usual_staff` and the shift plan `rows` count people at the serving counter and the register;
     the counter's staff are split between soup and side dish and the main dish. Each station starts
@@ -96,20 +128,15 @@ def schedule(rows: list[dict], usual_staff: dict[str, int], mean_service_seconds
             result[2].append((start, end, staff))
 
     for station, staff in usual_staff.items():
-        add(station, -OPEN_MINUTE, 24 * 60 - OPEN_MINUTE, int(staff))
+        add(station, -window.open, 24 * 60 - window.open, int(staff))
     for row in rows:
         add(
             row["station"],
-            clock_minutes(row["start"]) - OPEN_MINUTE,
-            clock_minutes(row["end"]) - OPEN_MINUTE,
+            minutes_of(row["start"]) - window.open,
+            minutes_of(row["end"]) - window.open,
             int(row["staff"]),
         )
     return result
-
-
-def clock_minutes(value: str) -> float:
-    hours, minutes = value.split(":")
-    return int(hours) * 60 + int(minutes)
 
 
 def staff_at(sched: dict, station: int, minute: float) -> float:
@@ -119,14 +146,14 @@ def staff_at(sched: dict, station: int, minute: float) -> float:
     return 1
 
 
-def fluid_waits(entries: np.ndarray, sched: dict, mean_service_minutes: np.ndarray) -> np.ndarray:
-    """Fluid queueing time (minutes) of every customer, from sorted entry times in minutes after 11:30.
+def fluid_waits(entries: np.ndarray, sched: dict, mean_service_minutes: np.ndarray, horizon: float) -> np.ndarray:
+    """Fluid queueing time (minutes) of every customer, from sorted entry times in minutes after opening.
 
     Each station passes at most `staff / mean service` customers per minute. Under FIFO a
     customer's fluid exit is when the last station's cumulative departures reach their position,
     so later entries never change an earlier customer's value.
     """
-    steps = int(FLUID_HORIZON_MINUTES / FLUID_STEP_MINUTES) + 1
+    steps = int(horizon / FLUID_STEP_MINUTES) + 1
     grid = np.arange(steps) * FLUID_STEP_MINUTES
     arrived = np.searchsorted(entries, grid, side="right").astype(float)
     capacity = np.ones((3, steps))
@@ -144,9 +171,9 @@ def fluid_waits(entries: np.ndarray, sched: dict, mean_service_minutes: np.ndarr
     return grid[np.minimum(positions, steps - 1)] - entries
 
 
-def feature_rows(entries: np.ndarray, sched: dict, mean_service_minutes: np.ndarray) -> list[dict]:
-    """Model inputs for each customer in `entries` (sorted, minutes after 11:30), given those before them."""
-    fluid = fluid_waits(entries, sched, mean_service_minutes)
+def feature_rows(entries: np.ndarray, sched: dict, mean_service_minutes: np.ndarray, horizon: float) -> list[dict]:
+    """Model inputs for each customer in `entries` (sorted, minutes after opening), given those before them."""
+    fluid = fluid_waits(entries, sched, mean_service_minutes, horizon)
     rows = []
     for index, minute in enumerate(entries):
         rows.append(
@@ -165,7 +192,9 @@ def feature_rows(entries: np.ndarray, sched: dict, mean_service_minutes: np.ndar
     return rows
 
 
-def predict_rows(rows: list[dict]) -> np.ndarray:
+def predict_rows(rows: list[dict], window: Window) -> np.ndarray:
+    if not window.learned:
+        return np.array([row["fluid_wait"] for row in rows], dtype=float)
     bundle = load_model()
     matrix = np.array([[row[name] for name in bundle["features"]] for row in rows], dtype=float)
     with warnings.catch_warnings():
@@ -182,7 +211,7 @@ def range_notes(row: dict) -> list[str]:
     labels = {
         "entries_last_15": "Entries in the last 15 minutes",
         "entries_last_30": "Entries in the last 30 minutes",
-        "entries_since_open": "Entries since 11:30",
+        "entries_since_open": "Entries since opening",
         "fluid_wait": "Fluid estimate",
     }
     notes = []
@@ -198,22 +227,29 @@ def range_notes(row: dict) -> list[str]:
     return notes
 
 
-def estimate(now_minute: float, entry_minutes: list[float], sched: dict, mean_service_seconds: list[float]) -> dict:
+def estimate(
+    now_minute: float, entry_minutes: list[float], sched: dict, mean_service_seconds: list[float], window: Window
+) -> dict:
     """Queueing estimate for someone entering at `now_minute`, given today's earlier entries."""
-    entries = np.sort(np.maximum(np.array(entry_minutes, dtype=float), OPEN_MINUTE)) - OPEN_MINUTE
-    now = now_minute - OPEN_MINUTE
+    entries = np.sort(np.maximum(np.array(entry_minutes, dtype=float), window.open)) - window.open
+    now = now_minute - window.open
     means = np.array(mean_service_seconds, dtype=float) / 60
-    row = feature_rows(np.append(entries[entries <= now], now), sched, means)[-1]
+    row = feature_rows(np.append(entries[entries <= now], now), sched, means, window.horizon)[-1]
     return {
-        "waitMinutes": round(float(predict_rows([row])[0]), 1),
+        "waitMinutes": round(float(predict_rows([row], window)[0]), 1),
         "fluidWaitMinutes": round(row["fluid_wait"], 1),
-        "outOfRange": range_notes(row),
+        # "learned" is the trained model; "fluid" the simpler queue calculation for longer days.
+        "basis": "learned" if window.learned else "fluid",
+        "outOfRange": range_notes(row) if window.learned else [],
     }
 
 
-def estimates_for_entries(entry_minutes: list[float], sched: dict, mean_service_seconds: list[float]) -> np.ndarray:
+def estimates_for_entries(
+    entry_minutes: list[float], sched: dict, mean_service_seconds: list[float], window: Window
+) -> np.ndarray:
     """Estimate for every entry of one day (sorted, minutes after midnight), each from the entries before it."""
-    entries = np.maximum(np.array(entry_minutes, dtype=float), OPEN_MINUTE) - OPEN_MINUTE
+    entries = np.maximum(np.array(entry_minutes, dtype=float), window.open) - window.open
     if not len(entries):
         return np.array([])
-    return predict_rows(feature_rows(entries, sched, np.array(mean_service_seconds, dtype=float) / 60))
+    means = np.array(mean_service_seconds, dtype=float) / 60
+    return predict_rows(feature_rows(entries, sched, means, window.horizon), window)

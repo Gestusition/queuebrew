@@ -134,9 +134,10 @@ def expected_days(expected: dict, day: dt.date) -> list[list[float]]:
 
 
 def slots(profile: Profile) -> list[tuple[int, int]]:
-    start = max(minutes_of(profile.openTime), wait_model.OPEN_MINUTE)
-    end = min(minutes_of(profile.closeTime), wait_model.CLOSE_MINUTE)
-    return [(minute, min(minute + SLOT_MINUTES, end)) for minute in range(start, end, SLOT_MINUTES)]
+    window = wait_model.service_window(profile)
+    return [
+        (minute, min(minute + SLOT_MINUTES, window.close)) for minute in range(window.open, window.close, SLOT_MINUTES)
+    ]
 
 
 def clock_text(minute: int) -> str:
@@ -180,6 +181,7 @@ def suggest(mode: str, profile: Profile, day: dt.date) -> dict:
         }
     days = expected_days(expected, day)
     means = profile.service_seconds()
+    window = wait_model.service_window(profile)
     usual = profile.usual_staff()
     target = profile.waitAlertMinutes
     candidates = sorted(
@@ -196,10 +198,10 @@ def suggest(mode: str, profile: Profile, day: dt.date) -> dict:
         inside = [[index for index, minute in enumerate(entries) if start <= minute < end] for entries in days]
         best = None
         for staff in candidates:
-            sched = wait_model.schedule(plan_rows([*choices, ((start, end), staff)], usual), usual, means)
+            sched = wait_model.schedule(plan_rows([*choices, ((start, end), staff)], usual), usual, means, window)
             waits = np.concatenate(
                 [
-                    wait_model.estimates_for_entries(entries[: indexes[-1] + 1], sched, means)[indexes]
+                    wait_model.estimates_for_entries(entries[: indexes[-1] + 1], sched, means, window)[indexes]
                     for entries, indexes in zip(days, inside, strict=True)
                     if indexes
                 ]
@@ -300,15 +302,26 @@ def needed_now(
     entrants, and anyone entering now, under the long wait alert are returned.
     """
     past = sorted(minute for minute in entry_minutes if minute <= now_minute)
-    if not wait_model.OPEN_MINUTE <= now_minute < wait_model.CLOSE_MINUTE or len(past) < LIVE_MIN_ENTRIES:
+    window = wait_model.service_window(profile)
+    if not window.contains(now_minute) or len(past) < LIVE_MIN_ENTRIES:
         return None
     usual = profile.usual_staff()
-    key = (mode, day, len(past), int(now_minute // 2), str(rows), tuple(means), str(usual), profile.waitAlertMinutes)
+    key = (
+        mode,
+        day,
+        len(past),
+        int(now_minute // 2),
+        str(rows),
+        tuple(means),
+        str(usual),
+        profile.waitAlertMinutes,
+        window,
+    )
     if key in _needs:
         return _needs[key]
     recent = sum(1 for minute in past if minute > now_minute - LIVE_RATE_MINUTES)
     rate = recent / LIVE_RATE_MINUTES
-    horizon = min(now_minute + LIVE_HORIZON_MINUTES, wait_model.CLOSE_MINUTE)
+    horizon = min(now_minute + LIVE_HORIZON_MINUTES, window.close)
     generator = np.random.default_rng(int(now_minute * 60))
     samples = [
         [
@@ -339,9 +352,12 @@ def needed_now(
             }
             for station, count in staff.items()
         ]
-        sched = wait_model.schedule([*rows, *override], usual, means)
+        sched = wait_model.schedule([*rows, *override], usual, means, window)
         waits = np.concatenate(
-            [wait_model.estimates_for_entries([*past, *future], sched, means)[len(past) :] for future in samples]
+            [
+                wait_model.estimates_for_entries([*past, *future], sched, means, window)[len(past) :]
+                for future in samples
+            ]
         )
         worst = float(np.quantile(waits, COVERED_SHARE))
         below_usual = staff["serving"] < usual["serving"] or staff["payment"] < usual["payment"]

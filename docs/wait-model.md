@@ -10,7 +10,7 @@ The estimate is the total queueing time, in minutes, of a customer who enters th
 
 | Input | Source in QueueBrew |
 | --- | --- |
-| Clock | Server time, or the simulated clock in simulation mode. Only 11:30 to 15:00 is supported. |
+| Clock | Server time, or the simulated clock in simulation mode. The service hours in the profile are supported; days longer than 3.5 hours use the fluid estimate alone. |
 | Door entries today | `observations.arrivals` of the active source since local midnight. Exits are stored but not used. |
 | Shift plan | `shift_plans` for the local date and data mode, entered in **Admin → Shifts**. Rows count people at the serving counter and the register; without a row a station keeps its usual staff from the profile (2 and 1 by default). |
 | Mean service times | The three steps of the cafeteria profile: soup and side dish and the main dish at the serving counter, and payment. The defaults are the 27 Nov 2026 measurements. |
@@ -19,7 +19,7 @@ The estimate is the total queueing time, in minutes, of a customer who enters th
 
 The cafeteria has one serving counter, where every customer gets one soup, one side dish (rice or pasta), and one main dish from usually two people, and one register. The person serving soup also serves the side dish, so the model's first step takes the two times together. The model was built for three steps in a row, soup and side dish, the main dish, and payment, each with its own staff. `wait_model.split_serving` turns the counter's staff into staff per step: each extra person goes to the slower step, as the IE plans do (2 people: one each; 3: a second at the main dish; 4: two each; 5: three at the main dish). One person alone serves each customer both steps in turn, which the fluid queue treats as sharing their time in proportion to the two service times; the learned correction then sees one person on each step. The virtual circuit splits the counter the same way.
 
-From these, `wait_model.py` computes the model features: minutes since 11:30, entries in the last 15 and 30 minutes, entries since 11:30, staff on each step now, and the fluid estimate. The fluid estimate passes the entries through the three steps in 0.1-minute steps of time at `staff / mean service time` and gives the extra time the new customer needs to get through. On held-out simulated days the corrected estimate has a mean absolute error of 0.50 minutes against the simulation. Gradient boosting (scikit-learn `HistGradientBoostingRegressor`, monotone constraints) corrects it. Changing a station's mean service time in the profile changes the fluid estimate; the learned correction was trained with the measured means.
+From these, `wait_model.py` computes the model features: minutes since opening, entries in the last 15 and 30 minutes, entries since opening, staff on each step now, and the fluid estimate. The fluid estimate passes the entries through the three steps in 0.1-minute steps of time at `staff / mean service time` and gives the extra time the new customer needs to get through. On held-out simulated days the corrected estimate has a mean absolute error of 0.50 minutes against the simulation. Gradient boosting (scikit-learn `HistGradientBoostingRegressor`, monotone constraints) corrects it. Changing a station's mean service time in the profile changes the fluid estimate; the learned correction was trained with the measured means.
 
 ## Measured and assumed inputs
 
@@ -56,7 +56,7 @@ The simulation covered daily volumes of 400 to 500, two staff at most per statio
 
 ## Pace calibration
 
-QueueBrew adds one step the hand-off does not have. Before the model runs, the mean service times are divided by today's pace factor, fitted to the Payment done presses (`services/backend/pace.py`). The pay ratio that separates a slow line from missed presses and non-queuers comes from earlier service days. The method, its limits, and its simulated results are in the README under "Pace calibration from Payment done presses". The trained model file is unchanged; only its service-time input moves with the observed pace.
+QueueBrew adds one step the hand-off does not have. Before the model runs, the mean service times are divided by today's pace factor, fitted to the Payment done presses (`services/backend/pace.py`). The pay ratio that separates a slow line from missed presses and non-queuers comes from earlier service days; on the first day the pace is read from the time between presses while the line is busy instead. The method, its limits, and its simulated results are in the README under "Pace calibration from Payment done presses". The trained model file is unchanged; only its service-time input moves with the observed pace.
 
 ## Checking it against the register
 

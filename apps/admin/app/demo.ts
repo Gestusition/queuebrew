@@ -62,6 +62,7 @@ export function demoDashboard(profile: CafeteriaProfile): Dashboard {
       waitAlertMinutes: profile.waitAlertMinutes,
       longWait: 6.4 >= profile.waitAlertMinutes,
       method: "calibrated",
+      basis: "learned",
       paceFactor: 0.92,
       payRatio: 0.96,
       paceNote: null,

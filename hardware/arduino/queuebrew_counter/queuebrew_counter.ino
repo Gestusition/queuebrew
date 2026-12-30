@@ -1,5 +1,6 @@
-// QueueBrew directional counter for Arduino Nano and two HC-SR04 sensors that
-// face each other across the doorway. Pins, timing, and thresholds live in config.h.
+// QueueBrew directional counter for Arduino Nano and two HC-SR04 sensors on the
+// same side of the doorway: A in front (outer side), B directly behind it, both
+// pointing straight across. Pins, timing, and thresholds live in config.h.
 //
 // Each sensor learns the empty-doorway distance at startup and treats a clear
 // change from it as a blocked beam, so the whole doorway width is covered.

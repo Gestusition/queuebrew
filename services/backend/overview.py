@@ -12,7 +12,7 @@ import datetime as dt
 from cafeteria import Profile, minutes_of
 from shifts import staff_now
 from staffing import cached_suggestion, needed_now, resolved_plan
-from wait_model import CLOSE_MINUTE, split_serving
+from wait_model import service_window, split_serving
 
 UPCOMING_MINUTES = 15
 BUSIER_SHARE = 1.2
@@ -54,7 +54,7 @@ def plan_overview(
 
     # The day to staff: today while it still has service, else the next day measurements can plan.
     focus, focus_suggestion, focus_rows, focus_source = today, suggestion, rows, source
-    if now_minute >= CLOSE_MINUTE or not suggestion["measured"]:
+    if now_minute >= service_window(profile).close or not suggestion["measured"]:
         for offset in range(1, 8):
             day = today + dt.timedelta(days=offset)
             upcoming = cached_suggestion(mode, profile, day)

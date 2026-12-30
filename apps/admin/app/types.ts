@@ -15,6 +15,7 @@ export type Estimate = {
   waitAlertMinutes: number;
   longWait: boolean;
   method: "model" | "calibrated";
+  basis: "learned" | "fluid";
   paceFactor: number | null;
   payRatio: number | null;
   paceNote: string | null;
